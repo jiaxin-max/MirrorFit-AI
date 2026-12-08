@@ -1,0 +1,108 @@
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100svh;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 32px;
+}
+
+.brand {
+  margin: 0;
+  font-size: clamp(20px, 3vw, 40px);
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.camera-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  color: #9aa3b5;
+}
+
+.camera-switch select {
+  font-size: 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #1a1e28;
+  color: #e8eaf0;
+  border: 1px solid #2c3344;
+}
+
+.stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+}
+
+.mirror {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  background: #000;
+  transform: scaleX(-1);
+}
+
+.mirror.preview {
+  transform: none;
+}
+
+.message {
+  font-size: clamp(18px, 2.5vw, 32px);
+  color: #9aa3b5;
+  text-align: center;
+}
+
+.message.error p {
+  margin: 0 0 20px;
+  color: #ff8080;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px 32px;
+}
+
+.btn {
+  font-size: clamp(18px, 2vw, 26px);
+  padding: 14px 40px;
+  border-radius: 12px;
+  border: 1px solid #2c3344;
+  background: #1a1e28;
+  color: #e8eaf0;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: #242a38;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #2f6fe0;
+}
