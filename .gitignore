@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Models (large weights — never commit)
+models/
+
+# Personal test images & generated outputs (privacy)
+data/input/*
+data/output/*
+!data/input/.gitkeep
+!data/output/.gitkeep
+
+# IDE / tooling
+.codeartsdoer/
+.security/
+.vscode/
+.idea/
+
+# Env & secrets
+.env
+.env.*
+
+# OS
+Thumbs.db
+.DS_Store
