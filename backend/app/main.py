@@ -1,17 +1,30 @@
 """MirrorFit AI 后端服务。
 
-阶段 M4：提供健康检查和虚拟试衣接口骨架。
-/tryon 目前返回模拟结果（回显人物图片），真实 AI 换装将在 M5 接入。
+提供健康检查和虚拟试衣接口。模型在服务启动时加载。
 """
 
 import base64
+import io
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image
+from starlette.concurrency import run_in_threadpool
 
-app = FastAPI(title="MirrorFit AI Backend")
+from app.vton_engine import VtonEngine
 
-# 开发阶段放开跨域；部署时应收紧为前端实际域名。
+engine = VtonEngine()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    engine.load()
+    yield
+
+
+app = FastAPI(title="MirrorFit AI Backend", lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -29,24 +42,33 @@ def health() -> dict:
 async def tryon(
     person_image: UploadFile = File(...),
     garment_image: UploadFile = File(...),
+    mask_type: str = Form("upper"),
 ) -> dict:
-    """虚拟试衣接口。当前为模拟实现：回显人物图片作为结果。"""
-    person = await person_image.read()
-    garment = await garment_image.read()
+    """虚拟试衣：接收人物图和服装图，返回生成结果（base64 PNG）。"""
+    person_bytes = await person_image.read()
+    garment_bytes = await garment_image.read()
 
-    if not person:
+    if not person_bytes:
         raise HTTPException(status_code=400, detail="人物图片为空")
-    if not garment:
+    if not garment_bytes:
         raise HTTPException(status_code=400, detail="服装图片为空")
 
-    mime = person_image.content_type or "image/jpeg"
-    if not mime.startswith("image/"):
-        mime = "image/jpeg"
+    try:
+        person = Image.open(io.BytesIO(person_bytes)).convert("RGB")
+        cloth = Image.open(io.BytesIO(garment_bytes)).convert("RGB")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"图片解析失败：{exc}") from exc
 
-    result_b64 = base64.b64encode(person).decode("ascii")
+    try:
+        result = await run_in_threadpool(engine.run, person, cloth, mask_type)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"试穿生成失败：{exc}") from exc
+
+    buf = io.BytesIO()
+    result.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
     return {
-        "result_image": f"data:{mime};base64,{result_b64}",
-        "mock": True,
-        "message": "模拟结果（AI 换装尚未接入）",
+        "result_image": f"data:image/png;base64,{b64}",
+        "mock": False,
     }

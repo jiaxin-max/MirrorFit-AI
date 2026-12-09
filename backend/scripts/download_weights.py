@@ -20,6 +20,9 @@ DOWNLOADS = [
     ("booksforcharlie/stable-diffusion-inpainting", "stable-diffusion-inpainting", None),
     ("stabilityai/sd-vae-ft-mse", "sd-vae-ft-mse", None),
     ("zhengchong/CatVTON", "catvton", ["mix-48k-1024/*"]),
+    # MaskFree 版本（无需掩码，集成更简单）
+    ("timbrooks/instruct-pix2pix", "instruct-pix2pix", None),
+    ("zhengchong/CatVTON-MaskFree", "catvton-maskfree", ["mix-48k-1024/*"]),
 ]
 
 

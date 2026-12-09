@@ -16,10 +16,10 @@ interface Garment {
 }
 
 const INITIAL_GARMENTS: Garment[] = [
-  { id: 'white-tshirt', name: '白色 T 恤', image: '/garments/white-tshirt.svg' },
-  { id: 'red-tshirt', name: '红色 T 恤', image: '/garments/red-tshirt.svg' },
-  { id: 'navy-tshirt', name: '藏青 T 恤', image: '/garments/navy-tshirt.svg' },
-  { id: 'black-dress', name: '黑色连衣裙', image: '/garments/black-dress.svg' },
+  { id: 'garment-1', name: '示例上衣 1', image: '/garments/garment-1.jpg' },
+  { id: 'garment-2', name: '示例上衣 2', image: '/garments/garment-2.jpg' },
+  { id: 'garment-3', name: '示例上衣 3', image: '/garments/garment-3.jpg' },
+  { id: 'garment-4', name: '示例上衣 4', image: '/garments/garment-4.jpg' },
 ]
 
 // 后端服务地址；后续可改为环境变量。
