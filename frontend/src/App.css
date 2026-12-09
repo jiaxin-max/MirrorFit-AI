@@ -291,3 +291,12 @@
   font-size: 16px;
   color: #9aa3b5;
 }
+
+.error-note {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(229, 72, 77, 0.15);
+  border: 1px solid #e5484d;
+  color: #ff8080;
+  font-size: 16px;
+}

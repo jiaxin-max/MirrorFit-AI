@@ -22,6 +22,26 @@ const INITIAL_GARMENTS: Garment[] = [
   { id: 'black-dress', name: '黑色连衣裙', image: '/garments/black-dress.svg' },
 ]
 
+// 后端服务地址；后续可改为环境变量。
+const API_BASE = 'http://localhost:8000'
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [header, data] = dataUrl.split(',')
+  const mime = header.match(/:(.*?);/)?.[1] ?? 'image/jpeg'
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new Blob([bytes], { type: mime })
+}
+
+async function urlToBlob(url: string): Promise<Blob> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('无法加载服装图片')
+  return res.blob()
+}
+
 function cameraErrorMessage(err: unknown): string {
   if (err instanceof DOMException) {
     switch (err.name) {
@@ -51,6 +71,9 @@ function App() {
   const [photo, setPhoto] = useState<string | null>(null)
   const [garments, setGarments] = useState<Garment[]>(INITIAL_GARMENTS)
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
+  const [resultImage, setResultImage] = useState<string | null>(null)
+  const [resultMock, setResultMock] = useState(false)
+  const [tryOnError, setTryOnError] = useState('')
 
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node
@@ -172,16 +195,52 @@ function App() {
     e.target.value = ''
   }
 
-  const handleTryOn = () => {
-    if (!selectedGarmentId) return
+  const handleTryOn = async () => {
+    if (!selectedGarmentId || !photo) return
+    const garment = garments.find((g) => g.id === selectedGarmentId)
+    if (!garment) return
+
+    setTryOnError('')
     setStage('generating')
-    window.setTimeout(() => setStage('result'), 1500)
+
+    try {
+      const personBlob = dataUrlToBlob(photo)
+      const garmentBlob = garment.image.startsWith('data:')
+        ? dataUrlToBlob(garment.image)
+        : await urlToBlob(garment.image)
+
+      const garmentName = garment.image.startsWith('data:')
+        ? 'garment'
+        : garment.image.split('/').pop() ?? 'garment'
+
+      const form = new FormData()
+      form.append('person_image', personBlob, 'person.jpg')
+      form.append('garment_image', garmentBlob, garmentName)
+
+      const res = await fetch(`${API_BASE}/tryon`, { method: 'POST', body: form })
+      if (!res.ok) {
+        throw new Error(`请求失败（${res.status}）`)
+      }
+      const data = await res.json()
+      setResultImage(data.result_image ?? null)
+      setResultMock(Boolean(data.mock))
+      setStage('result')
+    } catch (err) {
+      setTryOnError(
+        err instanceof Error
+          ? `试穿请求失败：${err.message}（请确认后端已启动）`
+          : '试穿请求失败，请确认后端已启动',
+      )
+      setStage('select')
+    }
   }
 
   const handleChangeGarment = () => setStage('select')
   const handleRestart = () => {
     setPhoto(null)
     setSelectedGarmentId(null)
+    setResultImage(null)
+    setResultMock(false)
     setStage('live')
   }
 
@@ -235,6 +294,7 @@ function App() {
             </section>
             <section className="garment-panel">
               <h2 className="panel-title">选择服装</h2>
+              {tryOnError && <div className="error-note">{tryOnError}</div>}
               <div className="garment-grid">
                 {garments.map((g) => (
                   <button
@@ -264,11 +324,11 @@ function App() {
           </div>
         )}
 
-        {stage === 'result' && photo && (
+        {stage === 'result' && resultImage && (
           <div className="result-stage">
             <div className="result-wrap">
-              <img className="result-img" src={photo} alt="试穿结果（模拟）" />
-              <span className="mock-badge">模拟结果 · AI 换装尚未接入</span>
+              <img className="result-img" src={resultImage} alt="试穿结果" />
+              {resultMock && <span className="mock-badge">模拟结果 · AI 换装尚未接入</span>}
             </div>
             {selectedGarment && (
               <div className="result-garment">
