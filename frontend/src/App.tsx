@@ -1,12 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import './App.css'
 
+type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
 
 interface CameraDevice {
   deviceId: string
   label: string
 }
+
+interface Garment {
+  id: string
+  name: string
+  image: string
+}
+
+const INITIAL_GARMENTS: Garment[] = [
+  { id: 'white-tshirt', name: '白色 T 恤', image: '/garments/white-tshirt.svg' },
+  { id: 'red-tshirt', name: '红色 T 恤', image: '/garments/red-tshirt.svg' },
+  { id: 'navy-tshirt', name: '藏青 T 恤', image: '/garments/navy-tshirt.svg' },
+  { id: 'black-dress', name: '黑色连衣裙', image: '/garments/black-dress.svg' },
+]
 
 function cameraErrorMessage(err: unknown): string {
   if (err instanceof DOMException) {
@@ -28,20 +42,22 @@ function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
-  // ref 回调：video 元素挂载时立即接上已有的摄像头流，
-  // 避免在元素尚未渲染时就赋值 srcObject 而失效。
+  const [stage, setStage] = useState<Stage>('live')
+  const [cameraState, setCameraState] = useState<CameraState>('loading')
+  const [cameras, setCameras] = useState<CameraDevice[]>([])
+  const [activeDeviceId, setActiveDeviceId] = useState('')
+  const [cameraError, setCameraError] = useState('')
+
+  const [photo, setPhoto] = useState<string | null>(null)
+  const [garments, setGarments] = useState<Garment[]>(INITIAL_GARMENTS)
+  const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
+
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node
     if (node && streamRef.current) {
       node.srcObject = streamRef.current
     }
   }, [])
-
-  const [cameras, setCameras] = useState<CameraDevice[]>([])
-  const [activeDeviceId, setActiveDeviceId] = useState('')
-  const [state, setState] = useState<CameraState>('loading')
-  const [error, setError] = useState('')
-  const [photo, setPhoto] = useState<string | null>(null)
 
   const stopStream = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop())
@@ -51,9 +67,8 @@ function App() {
   const startCamera = useCallback(
     async (deviceId?: string) => {
       stopStream()
-      setState('loading')
-      setError('')
-      setPhoto(null)
+      setCameraState('loading')
+      setCameraError('')
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
@@ -64,10 +79,10 @@ function App() {
           audio: false,
         })
         streamRef.current = stream
-        setState('live')
+        setCameraState('live')
       } catch (err) {
-        setState('error')
-        setError(cameraErrorMessage(err))
+        setCameraState('error')
+        setCameraError(cameraErrorMessage(err))
       }
     },
     [stopStream],
@@ -87,15 +102,12 @@ function App() {
           return
         }
         streamRef.current = stream
-        setState('live')
+        setCameraState('live')
 
         const devices = await navigator.mediaDevices.enumerateDevices()
         const videoDevices = devices
           .filter((d) => d.kind === 'videoinput')
-          .map((d, i) => ({
-            deviceId: d.deviceId,
-            label: d.label || `摄像头 ${i + 1}`,
-          }))
+          .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `摄像头 ${i + 1}` }))
         setCameras(videoDevices)
 
         const track = stream.getVideoTracks()[0]
@@ -104,8 +116,8 @@ function App() {
         }
       } catch (err) {
         if (!cancelled) {
-          setState('error')
-          setError(cameraErrorMessage(err))
+          setCameraState('error')
+          setCameraError(cameraErrorMessage(err))
         }
       }
     }
@@ -130,22 +142,56 @@ function App() {
     canvas.height = video.videoHeight
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    // 水平翻转，使照片与镜像预览一致
     ctx.translate(canvas.width, 0)
     ctx.scale(-1, 1)
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
     setPhoto(canvas.toDataURL('image/jpeg', 0.92))
+    setStage('captured')
   }
 
   const handleRetake = () => {
     setPhoto(null)
+    setStage('live')
   }
+
+  const handleSelectGarment = () => {
+    setStage('select')
+  }
+
+  const handleUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      const image = reader.result as string
+      const g: Garment = { id: `upload-${Date.now()}`, name: file.name, image }
+      setGarments((prev) => [...prev, g])
+      setSelectedGarmentId(g.id)
+    }
+    reader.readAsDataURL(file)
+    e.target.value = ''
+  }
+
+  const handleTryOn = () => {
+    if (!selectedGarmentId) return
+    setStage('generating')
+    window.setTimeout(() => setStage('result'), 1500)
+  }
+
+  const handleChangeGarment = () => setStage('select')
+  const handleRestart = () => {
+    setPhoto(null)
+    setSelectedGarmentId(null)
+    setStage('live')
+  }
+
+  const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null
 
   return (
     <div className="app">
       <header className="topbar">
         <h1 className="brand">MirrorFit AI</h1>
-        {cameras.length > 1 && state === 'live' && (
+        {stage === 'live' && cameras.length > 1 && cameraState === 'live' && (
           <label className="camera-switch">
             <span>摄像头</span>
             <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
@@ -160,38 +206,116 @@ function App() {
       </header>
 
       <main className="stage">
-        {state === 'loading' && <div className="message">正在启动摄像头…</div>}
+        {stage === 'live' && (
+          <>
+            {cameraState === 'loading' && <div className="message">正在启动摄像头…</div>}
+            {cameraState === 'error' && (
+              <div className="message error">
+                <p>{cameraError}</p>
+                <button type="button" className="btn" onClick={() => startCamera(activeDeviceId)}>
+                  重试
+                </button>
+              </div>
+            )}
+            {cameraState === 'live' && (
+              <video ref={attachStream} className="mirror" autoPlay playsInline muted />
+            )}
+          </>
+        )}
 
-        {state === 'error' && (
-          <div className="message error">
-            <p>{error}</p>
-            <button type="button" className="btn" onClick={() => startCamera(activeDeviceId)}>
-              重试
-            </button>
+        {stage === 'captured' && photo && (
+          <img className="mirror preview" src={photo} alt="已拍摄的照片" />
+        )}
+
+        {stage === 'select' && photo && (
+          <div className="select-layout">
+            <section className="person-panel">
+              <h2 className="panel-title">你的照片</h2>
+              <img src={photo} alt="人物照片" />
+            </section>
+            <section className="garment-panel">
+              <h2 className="panel-title">选择服装</h2>
+              <div className="garment-grid">
+                {garments.map((g) => (
+                  <button
+                    type="button"
+                    key={g.id}
+                    className={`garment-card${g.id === selectedGarmentId ? ' selected' : ''}`}
+                    onClick={() => setSelectedGarmentId(g.id)}
+                  >
+                    <img src={g.image} alt={g.name} />
+                    <span className="garment-name">{g.name}</span>
+                  </button>
+                ))}
+                <label className="garment-card upload-card">
+                  <span className="upload-plus">＋</span>
+                  <span className="garment-name">上传服装</span>
+                  <input type="file" accept="image/*" onChange={handleUpload} />
+                </label>
+              </div>
+            </section>
           </div>
         )}
 
-        {state === 'live' && !photo && (
-          <video ref={attachStream} className="mirror" autoPlay playsInline muted />
+        {stage === 'generating' && (
+          <div className="generating-box">
+            <div className="spinner" />
+            <p className="generating-text">正在生成试穿结果…</p>
+          </div>
         )}
 
-        {state === 'live' && photo && <img className="mirror preview" src={photo} alt="已拍摄的照片" />}
+        {stage === 'result' && photo && (
+          <div className="result-stage">
+            <div className="result-wrap">
+              <img className="result-img" src={photo} alt="试穿结果（模拟）" />
+              <span className="mock-badge">模拟结果 · AI 换装尚未接入</span>
+            </div>
+            {selectedGarment && (
+              <div className="result-garment">
+                <img src={selectedGarment.image} alt={selectedGarment.name} />
+                <span>{selectedGarment.name}</span>
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       <footer className="controls">
-        {state === 'live' && !photo && (
+        {stage === 'live' && cameraState === 'live' && (
           <button type="button" className="btn btn-primary" onClick={handleCapture}>
             拍照
           </button>
         )}
 
-        {state === 'live' && photo && (
+        {stage === 'captured' && (
           <>
             <button type="button" className="btn" onClick={handleRetake}>
               重拍
             </button>
-            <button type="button" className="btn btn-primary" disabled title="下一阶段实现">
+            <button type="button" className="btn btn-primary" onClick={handleSelectGarment}>
               选择服装 →
+            </button>
+          </>
+        )}
+
+        {stage === 'select' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!selectedGarmentId}
+            onClick={handleTryOn}
+          >
+            开始试穿
+          </button>
+        )}
+
+        {stage === 'result' && (
+          <>
+            <button type="button" className="btn" onClick={handleChangeGarment}>
+              换一件衣服
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleRestart}>
+              重新拍照
             </button>
           </>
         )}
