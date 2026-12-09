@@ -28,6 +28,15 @@ function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
+  // ref 回调：video 元素挂载时立即接上已有的摄像头流，
+  // 避免在元素尚未渲染时就赋值 srcObject 而失效。
+  const attachStream = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node
+    if (node && streamRef.current) {
+      node.srcObject = streamRef.current
+    }
+  }, [])
+
   const [cameras, setCameras] = useState<CameraDevice[]>([])
   const [activeDeviceId, setActiveDeviceId] = useState('')
   const [state, setState] = useState<CameraState>('loading')
@@ -55,9 +64,6 @@ function App() {
           audio: false,
         })
         streamRef.current = stream
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-        }
         setState('live')
       } catch (err) {
         setState('error')
@@ -81,9 +87,6 @@ function App() {
           return
         }
         streamRef.current = stream
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-        }
         setState('live')
 
         const devices = await navigator.mediaDevices.enumerateDevices()
@@ -169,7 +172,7 @@ function App() {
         )}
 
         {state === 'live' && !photo && (
-          <video ref={videoRef} className="mirror" autoPlay playsInline muted />
+          <video ref={attachStream} className="mirror" autoPlay playsInline muted />
         )}
 
         {state === 'live' && photo && <img className="mirror preview" src={photo} alt="已拍摄的照片" />}
