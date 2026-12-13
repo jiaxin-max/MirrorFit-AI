@@ -9,10 +9,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from PIL import Image
+from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
-from app.vton_engine import VtonEngine
+from app.vton_engine import VALID_MASK_TYPES, VtonEngine
 
 engine = VtonEngine()
 
@@ -35,7 +35,7 @@ app.add_middleware(
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "model_loaded": engine.is_loaded}
 
 
 @app.post("/tryon")
@@ -45,6 +45,12 @@ async def tryon(
     mask_type: str = Form("upper"),
 ) -> dict:
     """虚拟试衣：接收人物图和服装图，返回生成结果（base64 PNG）。"""
+    if mask_type not in VALID_MASK_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的 mask_type: {mask_type}，可选值：{', '.join(VALID_MASK_TYPES)}",
+        )
+
     person_bytes = await person_image.read()
     garment_bytes = await garment_image.read()
 
@@ -54,8 +60,8 @@ async def tryon(
         raise HTTPException(status_code=400, detail="服装图片为空")
 
     try:
-        person = Image.open(io.BytesIO(person_bytes)).convert("RGB")
-        cloth = Image.open(io.BytesIO(garment_bytes)).convert("RGB")
+        person = ImageOps.exif_transpose(Image.open(io.BytesIO(person_bytes))).convert("RGB")
+        cloth = ImageOps.exif_transpose(Image.open(io.BytesIO(garment_bytes))).convert("RGB")
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"图片解析失败：{exc}") from exc
 

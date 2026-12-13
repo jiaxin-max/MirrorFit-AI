@@ -3,6 +3,7 @@ import './App.css'
 
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
+type MaskType = 'upper' | 'lower' | 'overall'
 
 interface CameraDevice {
   deviceId: string
@@ -22,8 +23,17 @@ const INITIAL_GARMENTS: Garment[] = [
   { id: 'garment-4', name: '示例上衣 4', image: '/garments/garment-4.jpg' },
 ]
 
-// 后端服务地址；后续可改为环境变量。
-const API_BASE = 'http://localhost:8000'
+const MASK_OPTIONS: { value: MaskType; label: string }[] = [
+  { value: 'upper', label: '上装' },
+  { value: 'lower', label: '下装' },
+  { value: 'overall', label: '全身/连衣裙' },
+]
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ||
+  'http://localhost:8000'
+
+const TRYON_TIMEOUT_MS = 120_000
 
 function dataUrlToBlob(dataUrl: string): Blob {
   const [header, data] = dataUrl.split(',')
@@ -61,6 +71,7 @@ function cameraErrorMessage(err: unknown): string {
 function App() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   const [stage, setStage] = useState<Stage>('live')
   const [cameraState, setCameraState] = useState<CameraState>('loading')
@@ -68,11 +79,14 @@ function App() {
   const [activeDeviceId, setActiveDeviceId] = useState('')
   const [cameraError, setCameraError] = useState('')
 
+  const [countdown, setCountdown] = useState<number | null>(null)
   const [photo, setPhoto] = useState<string | null>(null)
   const [garments, setGarments] = useState<Garment[]>(INITIAL_GARMENTS)
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
+  const [maskType, setMaskType] = useState<MaskType>('upper')
   const [resultImage, setResultImage] = useState<string | null>(null)
   const [resultMock, setResultMock] = useState(false)
+  const [compareOriginal, setCompareOriginal] = useState(false)
   const [tryOnError, setTryOnError] = useState('')
 
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
@@ -148,16 +162,12 @@ function App() {
     init()
     return () => {
       cancelled = true
+      abortRef.current?.abort()
       stopStream()
     }
   }, [stopStream])
 
-  const handleSwitch = (deviceId: string) => {
-    setActiveDeviceId(deviceId)
-    void startCamera(deviceId)
-  }
-
-  const handleCapture = () => {
+  const captureFrame = useCallback(() => {
     const video = videoRef.current
     if (!video || !video.videoWidth || !video.videoHeight) return
     const canvas = document.createElement('canvas')
@@ -170,6 +180,38 @@ function App() {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
     setPhoto(canvas.toDataURL('image/jpeg', 0.92))
     setStage('captured')
+  }, [])
+
+  useEffect(() => {
+    if (countdown === null) return
+    const timer = window.setTimeout(() => {
+      if (countdown <= 1) {
+        setCountdown(null)
+        captureFrame()
+      } else {
+        setCountdown(countdown - 1)
+      }
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [countdown, captureFrame])
+
+  const handleSwitch = (deviceId: string) => {
+    setCountdown(null)
+    setActiveDeviceId(deviceId)
+    void startCamera(deviceId)
+  }
+
+  const handleCapture = () => {
+    setCountdown(null)
+    captureFrame()
+  }
+
+  const handleCountdownCapture = () => {
+    setCountdown(3)
+  }
+
+  const handleCancelCountdown = () => {
+    setCountdown(null)
   }
 
   const handleRetake = () => {
@@ -200,7 +242,13 @@ function App() {
     const garment = garments.find((g) => g.id === selectedGarmentId)
     if (!garment) return
 
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const timeoutId = window.setTimeout(() => controller.abort('timeout'), TRYON_TIMEOUT_MS)
+
     setTryOnError('')
+    setCompareOriginal(false)
     setStage('generating')
 
     try {
@@ -216,31 +264,71 @@ function App() {
       const form = new FormData()
       form.append('person_image', personBlob, 'person.jpg')
       form.append('garment_image', garmentBlob, garmentName)
+      form.append('mask_type', maskType)
 
-      const res = await fetch(`${API_BASE}/tryon`, { method: 'POST', body: form })
+      const res = await fetch(`${API_BASE}/tryon`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      })
       if (!res.ok) {
-        throw new Error(`请求失败（${res.status}）`)
+        let detail = `请求失败（${res.status}）`
+        try {
+          const errJson = (await res.json()) as { detail?: string }
+          if (errJson.detail) detail = errJson.detail
+        } catch {
+          // 忽略非 JSON 错误体
+        }
+        throw new Error(detail)
       }
       const data = await res.json()
       setResultImage(data.result_image ?? null)
       setResultMock(Boolean(data.mock))
       setStage('result')
     } catch (err) {
-      setTryOnError(
-        err instanceof Error
-          ? `试穿请求失败：${err.message}（请确认后端已启动）`
-          : '试穿请求失败，请确认后端已启动',
-      )
+      if (controller.signal.aborted) {
+        setTryOnError(
+          controller.signal.reason === 'timeout'
+            ? '试穿生成超时，请检查后端状态后重试。'
+            : '已取消本次试穿生成。',
+        )
+      } else {
+        setTryOnError(
+          err instanceof Error
+            ? `试穿请求失败：${err.message}（请确认后端已启动）`
+            : '试穿请求失败，请确认后端已启动',
+        )
+      }
       setStage('select')
+    } finally {
+      window.clearTimeout(timeoutId)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+      }
     }
+  }
+
+  const handleCancelGenerate = () => {
+    abortRef.current?.abort('user')
+  }
+
+  const handleDownloadResult = () => {
+    if (!resultImage) return
+    const link = document.createElement('a')
+    link.href = resultImage
+    link.download = `mirrorfit-${Date.now()}.png`
+    link.click()
   }
 
   const handleChangeGarment = () => setStage('select')
   const handleRestart = () => {
+    abortRef.current?.abort('user')
+    setCountdown(null)
     setPhoto(null)
     setSelectedGarmentId(null)
     setResultImage(null)
     setResultMock(false)
+    setCompareOriginal(false)
     setStage('live')
   }
 
@@ -277,7 +365,17 @@ function App() {
               </div>
             )}
             {cameraState === 'live' && (
-              <video ref={attachStream} className="mirror" autoPlay playsInline muted />
+              <div className="video-wrap">
+                <video ref={attachStream} className="mirror" autoPlay playsInline muted />
+                <div className="frame-guide" aria-hidden="true">
+                  <span className="guide-hint">3:4 试衣区域 · 请站于框内</span>
+                </div>
+                {countdown !== null && countdown > 0 && (
+                  <div className="countdown-overlay" aria-live="assertive">
+                    {countdown}
+                  </div>
+                )}
+              </div>
             )}
           </>
         )}
@@ -293,7 +391,21 @@ function App() {
               <img src={photo} alt="人物照片" />
             </section>
             <section className="garment-panel">
-              <h2 className="panel-title">选择服装</h2>
+              <div className="panel-header">
+                <h2 className="panel-title">选择服装</h2>
+                <div className="mask-type-group" role="group" aria-label="试衣部位">
+                  {MASK_OPTIONS.map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.value}
+                      className={`mask-pill${maskType === opt.value ? ' active' : ''}`}
+                      onClick={() => setMaskType(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {tryOnError && <div className="error-note">{tryOnError}</div>}
               <div className="garment-grid">
                 {garments.map((g) => (
@@ -325,9 +437,16 @@ function App() {
         )}
 
         {stage === 'result' && resultImage && (
-          <div className="result-stage">
+          <div className={`result-stage${compareOriginal ? ' comparing' : ''}`}>
+            {compareOriginal && photo && (
+              <div className="result-wrap">
+                <img className="result-img" src={photo} alt="拍摄原图" />
+                <span className="compare-label">拍摄原图</span>
+              </div>
+            )}
             <div className="result-wrap">
               <img className="result-img" src={resultImage} alt="试穿结果" />
+              {compareOriginal && <span className="compare-label">试穿效果</span>}
               {resultMock && <span className="mock-badge">模拟结果 · AI 换装尚未接入</span>}
             </div>
             {selectedGarment && (
@@ -342,9 +461,22 @@ function App() {
 
       <footer className="controls">
         {stage === 'live' && cameraState === 'live' && (
-          <button type="button" className="btn btn-primary" onClick={handleCapture}>
-            拍照
-          </button>
+          <>
+            {countdown !== null ? (
+              <button type="button" className="btn" onClick={handleCancelCountdown}>
+                取消倒计时
+              </button>
+            ) : (
+              <>
+                <button type="button" className="btn" onClick={handleCountdownCapture}>
+                  3 秒倒计时拍照
+                </button>
+                <button type="button" className="btn btn-primary" onClick={handleCapture}>
+                  立即拍照
+                </button>
+              </>
+            )}
+          </>
         )}
 
         {stage === 'captured' && (
@@ -359,18 +491,39 @@ function App() {
         )}
 
         {stage === 'select' && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!selectedGarmentId}
-            onClick={handleTryOn}
-          >
-            开始试穿
+          <>
+            <button type="button" className="btn" onClick={handleRetake}>
+              重拍照片
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!selectedGarmentId}
+              onClick={handleTryOn}
+            >
+              开始试穿
+            </button>
+          </>
+        )}
+
+        {stage === 'generating' && (
+          <button type="button" className="btn" onClick={handleCancelGenerate}>
+            取消生成
           </button>
         )}
 
         {stage === 'result' && (
           <>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setCompareOriginal((prev) => !prev)}
+            >
+              {compareOriginal ? '仅看结果' : '对比原图'}
+            </button>
+            <button type="button" className="btn" onClick={handleDownloadResult}>
+              保存结果
+            </button>
             <button type="button" className="btn" onClick={handleChangeGarment}>
               换一件衣服
             </button>

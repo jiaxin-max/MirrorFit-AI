@@ -47,6 +47,58 @@
   overflow: hidden;
 }
 
+.video-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.video-wrap .mirror {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.frame-guide {
+  position: absolute;
+  inset: 4% auto;
+  height: 92%;
+  aspect-ratio: 3 / 4;
+  max-width: 92%;
+  border: 2px dashed rgba(255, 255, 255, 0.45);
+  border-radius: 16px;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 14px;
+}
+
+.guide-hint {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(232, 234, 240, 0.9);
+  font-size: 14px;
+}
+
+.countdown-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(72px, 12vw, 140px);
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.75);
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
 .mirror {
   max-width: 100%;
   max-height: 100%;
@@ -141,11 +193,46 @@
   min-width: 0;
 }
 
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
 .panel-title {
   margin: 0;
   font-size: clamp(18px, 2vw, 28px);
   font-weight: 600;
   color: #e8eaf0;
+}
+
+.mask-type-group {
+  display: flex;
+  gap: 8px;
+}
+
+.mask-pill {
+  font-size: 15px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid #2c3344;
+  background: #14171f;
+  color: #9aa3b5;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mask-pill:hover {
+  border-color: #3b82f6;
+  color: #e8eaf0;
+}
+
+.mask-pill.active {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #fff;
 }
 
 .garment-grid {
@@ -252,6 +339,22 @@
   max-width: 70%;
   max-height: 100%;
   display: flex;
+}
+
+.result-stage.comparing .result-wrap {
+  max-width: 38%;
+}
+
+.compare-label {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #e8eaf0;
+  font-size: 15px;
 }
 
 .result-img {

@@ -122,8 +122,8 @@ class SCHP:
         if isinstance(image, str):
             img = cv2.imread(image, cv2.IMREAD_COLOR)
         elif isinstance(image, Image.Image):
-            # to cv2 format
-            img = np.array(image)
+            # to cv2 BGR format (matching cv2.imread and BGR ImageNet mean)
+            img = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2BGR)
     
         h, w, _ = img.shape
         # Get person center and scale
@@ -162,7 +162,8 @@ class SCHP:
             image, meta = self.preprocess(image_or_path)
             meta_list = [meta]
                 
-        output = self.model(image)
+        with torch.no_grad():
+            output = self.model(image)
         # upsample_outputs = self.upsample(output[0][-1])
         upsample_outputs = self.upsample(output)
         upsample_outputs = upsample_outputs.permute(0, 2, 3, 1)  # BCHW -> BHWC

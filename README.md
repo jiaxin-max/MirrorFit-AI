@@ -1,40 +1,100 @@
 # MirrorFit AI
 
-AI 智能试衣镜（虚拟试衣）项目原型。
+AI 智能试衣镜（虚拟试衣）本地原型应用。
 
 ## 简介
 
-摄像头采集人物画面 → 用户选择服装图片 → AI 虚拟试衣模型生成换装结果 → 大屏展示。
+浏览器摄像头实时镜像预览 & 拍照 → 选择或上传服装图片 → 后端通过 SCHP 人体解析生成服装掩码 + CatVTON 虚拟试衣模型生成换装结果 → 大屏展示试穿效果。
 
-第一版聚焦「拍照后生成」的完整闭环，不做实时视频逐帧换装。
+第一版聚焦「拍照后单张生成」的完整闭环，不做实时视频逐帧换装。
+
+## 功能特性
+
+- **实时镜像镜面预览**：基于浏览器 `getUserMedia` 实时镜像展示，支持多摄像头切换、3:4 试衣区域构图引导、立即拍照与 3 秒倒计时拍照。
+- **多部位虚拟试衣**：支持选择试衣部位（上装 `upper` / 下装 `lower` / 全身 `overall`），内置示例服装并支持本地上传服装图。
+- **8 GB 显存可跑的本地 AI 推理**：基于 SCHP（ATR 权重，免 DensePose/detectron2）自动生成掩码，并结合 CatVTON（`bf16` + TF32，768×1024）本地推理；后端支持推理互斥锁与 EXIF 旋转方向自动矫正。
+- **大屏友好结果展示**：支持试穿结果与原图对比、一键下载 PNG 结果、换衣重试以及超时/手动取消生成。
 
 ## 技术栈
 
-- 前端：React + Vite + TypeScript
-- 后端：Python 3.12 + FastAPI
-- 摄像头：浏览器 `getUserMedia`（预览/拍照）；后端 OpenCV 仅做图片预处理
-- AI 模型：CatVTON（优先评估，备选 IDM-VTON）
+- **前端**：React 19 + Vite + TypeScript
+- **后端**：Python 3.12 + FastAPI + Uvicorn
+- **AI 推理**：PyTorch + Diffusers + Transformers + OpenCV + SCHP + CatVTON（`stable-diffusion-inpainting` + `mix-48k-1024`）
 
 ## 目录结构
 
 ```text
-frontend/   # React 前端
-backend/    # FastAPI 后端
-models/     # 模型权重（不提交到 Git）
-data/       # 测试输入 / 生成结果
-docs/       # 文档
+frontend/           # React 前端应用
+backend/
+  app/              # FastAPI 服务与 VtonEngine / CatVTON / SCHP 推理模块
+  scripts/          # 权重下载与推理冒烟脚本
+  tests/            # 后端接口与掩码单元测试
+models/             # 本地模型权重（不提交到 Git）
+data/               # 测试输入 / 生成结果（不提交到 Git）
+docs/               # 项目文档与改进记录
 ```
 
 ## 环境要求
 
 - Windows 11
-- NVIDIA RTX 5060 Laptop 8GB（或满足模型要求的 GPU）
+- NVIDIA GPU（已验证 RTX 5060 Laptop 8 GB 显存）
 - Python 3.12、Node.js、npm、Git
 
 ## 快速开始
 
-（待补充）
+### 1. 准备后端环境
 
-## 状态
+```powershell
+# 创建并激活虚拟环境（使用 Python 3.12）
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 
-阶段 0（环境检查）已完成，正在推进阶段 1。
+# 安装 PyTorch CUDA 与其余依赖
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -r backend\requirements.txt
+```
+
+如需下载模型权重，可运行：
+
+```powershell
+.\.venv\Scripts\python.exe backend\scripts\download_weights.py
+```
+
+并确认 `models\catvton\SCHP\exp-schp-201908301523-atr.pth` 已就绪。
+
+### 2. 启动后端服务
+
+```powershell
+cd backend
+..\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000
+```
+
+- 健康检查：`GET http://localhost:8000/health`（返回服务状态与模型加载状态 `model_loaded`）
+- 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`，其中 `mask_type` 支持 `upper` / `lower` / `overall`）
+
+### 3. 启动前端界面
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+如需指定后端地址，可在 `frontend/.env` 中配置 `VITE_API_BASE=http://localhost:8000`。
+
+## 测试与校验
+
+```powershell
+# 后端单元与 API 测试（Mock 模型推理）
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v
+
+# 前端 Lint 与生产构建检查
+cd frontend
+npm run lint
+npm run build
+```
+
+## 文档与许可说明
+
+- 近期改动与测试记录见 [docs/IMPROVEMENT_REPORT.md](docs/IMPROVEMENT_REPORT.md)。
+- `backend/app/vton/` 下的 CatVTON 推理代码与权重遵循 **CC BY-NC-SA 4.0**（仅限非商业学习、研究与作品集展示），详见 [backend/app/vton/NOTICE.md](backend/app/vton/NOTICE.md)。

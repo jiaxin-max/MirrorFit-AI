@@ -24,6 +24,8 @@ CLOTH_PARTS = {
     "overall": ["Upper-clothes", "Pants", "Skirt", "Dress"],
 }
 
+VALID_MASK_TYPES = tuple(CLOTH_PARTS.keys())
+
 PROTECT_PARTS = [
     "Hat", "Hair", "Sunglasses", "Face", "Left-shoe", "Right-shoe",
     "Left-arm", "Right-arm", "Left-leg", "Right-leg", "Bag", "Scarf",

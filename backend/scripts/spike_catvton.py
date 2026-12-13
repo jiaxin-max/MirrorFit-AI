@@ -6,6 +6,7 @@
 import os
 import sys
 import time
+from pathlib import Path
 
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
@@ -13,7 +14,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-BASE = r"d:/MirrorFit AI"
+BASE = str(Path(__file__).resolve().parents[2])
 sys.path.insert(0, os.path.join(BASE, "backend", "app", "vton"))
 
 from model.pipeline import CatVTONPipeline
