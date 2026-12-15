@@ -411,16 +411,43 @@
 }
 
 .garment-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-auto-rows: max-content;
   gap: 16px;
   overflow-y: auto;
+  overflow-x: hidden;
   align-content: start;
+  align-items: stretch;
+  padding: 4px 6px 8px 4px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #3a4358 transparent;
+}
+
+.garment-grid::-webkit-scrollbar {
+  width: 8px;
+}
+
+.garment-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.garment-grid::-webkit-scrollbar-thumb {
+  background: #3a4358;
+  border-radius: 999px;
+}
+
+.garment-grid::-webkit-scrollbar-thumb:hover {
+  background: #4f5b78;
 }
 
 .garment-card-wrap {
   display: flex;
   flex-direction: column;
+  height: auto;
   border: 3px solid #2c3344;
   border-radius: 12px;
   background: #14171f;
@@ -439,6 +466,7 @@
 
 .garment-card-body {
   position: relative;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -456,6 +484,8 @@
 .garment-card-body img {
   width: 100%;
   aspect-ratio: 1 / 1;
+  flex-shrink: 0;
+  display: block;
   object-fit: contain;
   border-radius: 8px;
   background: #fff;
@@ -474,6 +504,7 @@
 
 .garment-actions {
   display: flex;
+  flex-shrink: 0;
   border-top: 1px solid #242a38;
 }
 
@@ -524,6 +555,8 @@
 
 .garment-name {
   font-size: 15px;
+  line-height: 1.3;
+  flex-shrink: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -533,7 +566,7 @@
 .upload-card {
   justify-content: center;
   border-style: dashed;
-  min-height: 200px;
+  min-height: 220px;
 }
 
 .upload-card.uploading {
@@ -771,7 +804,7 @@
    ========================================================================== */
 @media (orientation: portrait), (max-aspect-ratio: 1 / 1) {
   .topbar {
-    padding: 14px 20px;
+    padding: 12px 18px;
     gap: 10px;
   }
 
@@ -780,39 +813,39 @@
   }
 
   .brand {
-    font-size: clamp(22px, 3.2vw, 34px);
+    font-size: clamp(20px, 3vw, 34px);
   }
 
   .topbar-tools {
-    width: 100%;
-    justify-content: space-between;
-    gap: 10px;
+    width: auto;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .stage {
-    padding: 12px 16px;
+    padding: 10px 16px;
   }
 
-  /* 选衣阶段：改为上下分层（上半区完整展示竖屏人像，下半区全宽电子衣柜） */
+  /* 选衣阶段：改为上下分层（上半区完整展示竖屏人像，下半区全宽可滚动电子衣柜） */
   .select-layout {
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
   }
 
   .person-panel {
-    flex: 0 0 42%;
+    flex: 0 0 34%;
     min-height: 0;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
     background: rgba(14, 17, 24, 0.72);
     border: 1px solid rgba(44, 51, 68, 0.7);
     border-radius: 16px;
-    padding: 12px;
+    padding: 10px 12px;
   }
 
   .person-panel .panel-title {
     align-self: flex-start;
-    font-size: clamp(16px, 2.2vw, 22px);
+    font-size: clamp(15px, 2vw, 22px);
   }
 
   .person-panel img {
@@ -824,19 +857,20 @@
   .garment-panel {
     flex: 1;
     min-height: 0;
-    gap: 12px;
+    gap: 10px;
     background: rgba(14, 17, 24, 0.72);
     border: 1px solid rgba(44, 51, 68, 0.7);
     border-radius: 16px;
-    padding: 14px;
+    padding: 12px 14px;
   }
 
   .panel-header {
-    gap: 10px;
+    gap: 8px;
+    flex-shrink: 0;
   }
 
   .panel-title {
-    font-size: clamp(18px, 2.4vw, 24px);
+    font-size: clamp(16px, 2.2vw, 24px);
   }
 
   .panel-options {
@@ -845,24 +879,28 @@
     gap: 8px;
   }
 
+  .filter-bar {
+    flex-shrink: 0;
+  }
+
   .mask-pill {
-    font-size: clamp(14px, 1.8vw, 18px);
-    padding: 8px 14px;
+    font-size: clamp(13px, 1.8vw, 18px);
+    padding: 7px 14px;
   }
 
   .filter-tab {
     font-size: clamp(13px, 1.7vw, 17px);
-    padding: 7px 14px;
+    padding: 6px 12px;
   }
 
   .garment-grid {
-    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
     gap: 14px;
-    padding-right: 4px;
+    padding: 4px 6px 10px 4px;
   }
 
   .upload-card {
-    min-height: 185px;
+    min-height: 210px;
   }
 
   /* 结果阶段：竖屏最大化镜面展示，服装信息沉底紧凑横排 */
