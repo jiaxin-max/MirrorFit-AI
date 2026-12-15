@@ -4,6 +4,8 @@ import './App.css'
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
 type MaskType = 'upper' | 'lower' | 'overall'
+type TryOnEngine = 'dashscope' | 'catvton'
+type CameraRotation = 0 | 90 | 180 | 270
 
 interface CameraDevice {
   deviceId: string
@@ -14,6 +16,22 @@ interface Garment {
   id: string
   name: string
   image: string
+}
+
+const ROTATION_OPTIONS: CameraRotation[] = [0, 90, 180, 270]
+const ROTATION_STORAGE_KEY = 'mirrorfit.cameraRotation'
+
+function loadSavedRotation(): CameraRotation {
+  try {
+    const raw = window.localStorage.getItem(ROTATION_STORAGE_KEY)
+    const num = Number(raw)
+    if (num === 0 || num === 90 || num === 180 || num === 270) {
+      return num
+    }
+  } catch {
+    // 忽略存储读取异常
+  }
+  return 0
 }
 
 const INITIAL_GARMENTS: Garment[] = [
@@ -28,6 +46,16 @@ const MASK_OPTIONS: { value: MaskType; label: string }[] = [
   { value: 'lower', label: '下装' },
   { value: 'overall', label: '全身/连衣裙' },
 ]
+
+const ENGINE_OPTIONS: { value: TryOnEngine; label: string }[] = [
+  { value: 'dashscope', label: '阿里云百炼' },
+  { value: 'catvton', label: 'CatVTON 本地' },
+]
+
+const ENGINE_LABELS: Record<TryOnEngine, string> = {
+  dashscope: '阿里云百炼',
+  catvton: 'CatVTON 本地',
+}
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ||
@@ -68,8 +96,29 @@ function cameraErrorMessage(err: unknown): string {
   return '无法访问摄像头。'
 }
 
+function drawRotatedMirror(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  canvasWidth: number,
+  canvasHeight: number,
+  rotation: CameraRotation,
+) {
+  ctx.save()
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight)
+  ctx.translate(canvasWidth / 2, canvasHeight / 2)
+  ctx.scale(-1, 1)
+  ctx.rotate((rotation * Math.PI) / 180)
+  const isVertical = rotation === 90 || rotation === 270
+  const drawW = isVertical ? canvasHeight : canvasWidth
+  const drawH = isVertical ? canvasWidth : canvasHeight
+  ctx.drawImage(video, -drawW / 2, -drawH / 2, drawW, drawH)
+  ctx.restore()
+}
+
 function App() {
+  const stageRef = useRef<HTMLElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -78,21 +127,85 @@ function App() {
   const [cameras, setCameras] = useState<CameraDevice[]>([])
   const [activeDeviceId, setActiveDeviceId] = useState('')
   const [cameraError, setCameraError] = useState('')
+  const [rotation, setRotation] = useState<CameraRotation>(loadSavedRotation)
+  const [videoSize, setVideoSize] = useState({ width: 1920, height: 1080 })
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
 
   const [countdown, setCountdown] = useState<number | null>(null)
   const [photo, setPhoto] = useState<string | null>(null)
   const [garments, setGarments] = useState<Garment[]>(INITIAL_GARMENTS)
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
   const [maskType, setMaskType] = useState<MaskType>('upper')
+  const [selectedEngine, setSelectedEngine] = useState<TryOnEngine>('catvton')
+  const [dashscopeAvailable, setDashscopeAvailable] = useState(false)
+  const [resultEngine, setResultEngine] = useState<TryOnEngine>('catvton')
   const [resultImage, setResultImage] = useState<string | null>(null)
-  const [resultMock, setResultMock] = useState(false)
   const [compareOriginal, setCompareOriginal] = useState(false)
   const [tryOnError, setTryOnError] = useState('')
+  const engineInitializedRef = useRef(false)
+
+  const applyHealth = useCallback(
+    (data: {
+      default_engine?: TryOnEngine
+      engines?: {
+        dashscope?: { available?: boolean }
+      }
+    }) => {
+      const dsReady = Boolean(data.engines?.dashscope?.available)
+      setDashscopeAvailable(dsReady)
+      if (!engineInitializedRef.current) {
+        engineInitializedRef.current = true
+        if (data.default_engine === 'dashscope' && dsReady) {
+          setSelectedEngine('dashscope')
+        }
+      }
+    },
+    [],
+  )
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/health`)
+      if (!res.ok) return
+      const data = (await res.json()) as {
+        default_engine?: TryOnEngine
+        engines?: {
+          dashscope?: { available?: boolean }
+        }
+      }
+      applyHealth(data)
+    } catch {
+      // 后端尚未启动时忽略，试穿时会给出错误提示
+    }
+  }, [applyHealth])
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(`${API_BASE}/health`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          applyHealth(
+            data as {
+              default_engine?: TryOnEngine
+              engines?: {
+                dashscope?: { available?: boolean }
+              }
+            },
+          )
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [applyHealth])
 
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node
     if (node && streamRef.current) {
       node.srcObject = streamRef.current
+      void node.play().catch(() => {})
     }
   }, [])
 
@@ -167,20 +280,77 @@ function App() {
     }
   }, [stopStream])
 
+  useEffect(() => {
+    const node = stageRef.current
+    if (!node) return
+    const updateSize = () => {
+      const style = window.getComputedStyle(node)
+      const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      setStageSize({
+        width: Math.max(0, node.clientWidth - padX),
+        height: Math.max(0, node.clientHeight - padY),
+      })
+    }
+    updateSize()
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  const handleRotationChange = (next: CameraRotation) => {
+    setRotation(next)
+    try {
+      window.localStorage.setItem(ROTATION_STORAGE_KEY, String(next))
+    } catch {
+      // 忽略存储写入异常
+    }
+  }
+
+  useEffect(() => {
+    if (stage !== 'live' || cameraState !== 'live') return
+    let rafId = 0
+
+    const renderFrame = () => {
+      const video = videoRef.current
+      const canvas = previewCanvasRef.current
+      if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        const vw = video.videoWidth
+        const vh = video.videoHeight
+        setVideoSize((prev) => (prev.width === vw && prev.height === vh ? prev : { width: vw, height: vh }))
+
+        const vertical = rotation === 90 || rotation === 270
+        const targetW = vertical ? vh : vw
+        const targetH = vertical ? vw : vh
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW
+          canvas.height = targetH
+        }
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          drawRotatedMirror(ctx, video, targetW, targetH, rotation)
+        }
+      }
+      rafId = window.requestAnimationFrame(renderFrame)
+    }
+
+    rafId = window.requestAnimationFrame(renderFrame)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [stage, cameraState, rotation])
+
   const captureFrame = useCallback(() => {
     const video = videoRef.current
     if (!video || !video.videoWidth || !video.videoHeight) return
+    const isVertical = rotation === 90 || rotation === 270
     const canvas = document.createElement('canvas')
-    canvas.width = video.videoWidth
-    canvas.height = video.videoHeight
+    canvas.width = isVertical ? video.videoHeight : video.videoWidth
+    canvas.height = isVertical ? video.videoWidth : video.videoHeight
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    ctx.translate(canvas.width, 0)
-    ctx.scale(-1, 1)
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    drawRotatedMirror(ctx, video, canvas.width, canvas.height, rotation)
     setPhoto(canvas.toDataURL('image/jpeg', 0.92))
     setStage('captured')
-  }, [])
+  }, [rotation])
 
   useEffect(() => {
     if (countdown === null) return
@@ -220,6 +390,7 @@ function App() {
   }
 
   const handleSelectGarment = () => {
+    void refreshHealth()
     setStage('select')
   }
 
@@ -265,6 +436,7 @@ function App() {
       form.append('person_image', personBlob, 'person.jpg')
       form.append('garment_image', garmentBlob, garmentName)
       form.append('mask_type', maskType)
+      form.append('engine', selectedEngine)
 
       const res = await fetch(`${API_BASE}/tryon`, {
         method: 'POST',
@@ -283,7 +455,7 @@ function App() {
       }
       const data = await res.json()
       setResultImage(data.result_image ?? null)
-      setResultMock(Boolean(data.mock))
+      setResultEngine(data.engine === 'dashscope' ? 'dashscope' : 'catvton')
       setStage('result')
     } catch (err) {
       if (controller.signal.aborted) {
@@ -327,32 +499,63 @@ function App() {
     setPhoto(null)
     setSelectedGarmentId(null)
     setResultImage(null)
-    setResultMock(false)
     setCompareOriginal(false)
     setStage('live')
   }
 
   const selectedGarment = garments.find((g) => g.id === selectedGarmentId) ?? null
 
+  const isVertical = rotation === 90 || rotation === 270
+  const uprightW = isVertical ? videoSize.height : videoSize.width
+  const uprightH = isVertical ? videoSize.width : videoSize.height
+  const previewScale =
+    stageSize.width > 0 && stageSize.height > 0 && uprightW > 0 && uprightH > 0
+      ? Math.min(stageSize.width / uprightW, stageSize.height / uprightH)
+      : 0
+  const boxW = previewScale > 0 ? Math.floor(uprightW * previewScale) : 0
+  const boxH = previewScale > 0 ? Math.floor(uprightH * previewScale) : 0
+  const targetRatio = 3 / 4
+  // 仅横屏（宽高比大于 3:4）时后端会居中裁剪左右区域，竖屏将完整保留上下画面
+  const showCropGuide = boxW > 0 && boxH > 0 && boxW / boxH > targetRatio + 0.02
+  const guideW = showCropGuide ? Math.floor(boxH * targetRatio) : 0
+  const guideH = showCropGuide ? boxH : 0
+
   return (
     <div className="app">
       <header className="topbar">
         <h1 className="brand">MirrorFit AI</h1>
-        {stage === 'live' && cameras.length > 1 && cameraState === 'live' && (
-          <label className="camera-switch">
-            <span>摄像头</span>
-            <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
-              {cameras.map((c) => (
-                <option key={c.deviceId} value={c.deviceId}>
-                  {c.label}
-                </option>
+        {stage === 'live' && cameraState === 'live' && (
+          <div className="topbar-tools">
+            <div className="rotation-switch" role="group" aria-label="画面旋转">
+              <span>旋转</span>
+              {ROTATION_OPTIONS.map((deg) => (
+                <button
+                  type="button"
+                  key={deg}
+                  className={`rot-pill${rotation === deg ? ' active' : ''}`}
+                  onClick={() => handleRotationChange(deg)}
+                >
+                  {deg}°
+                </button>
               ))}
-            </select>
-          </label>
+            </div>
+            {cameras.length > 1 && (
+              <label className="camera-switch">
+                <span>摄像头</span>
+                <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
+                  {cameras.map((c) => (
+                    <option key={c.deviceId} value={c.deviceId}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
         )}
       </header>
 
-      <main className="stage">
+      <main className="stage" ref={stageRef}>
         {stage === 'live' && (
           <>
             {cameraState === 'loading' && <div className="message">正在启动摄像头…</div>}
@@ -365,17 +568,41 @@ function App() {
               </div>
             )}
             {cameraState === 'live' && (
-              <div className="video-wrap">
-                <video ref={attachStream} className="mirror" autoPlay playsInline muted />
-                <div className="frame-guide" aria-hidden="true">
-                  <span className="guide-hint">3:4 试衣区域 · 请站于框内</span>
+              <>
+                <video
+                  ref={attachStream}
+                  className="hidden-video"
+                  autoPlay
+                  playsInline
+                  muted
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget
+                    if (v.videoWidth && v.videoHeight) {
+                      setVideoSize({ width: v.videoWidth, height: v.videoHeight })
+                    }
+                  }}
+                />
+                <div
+                  className="video-wrap"
+                  style={boxW > 0 && boxH > 0 ? { width: `${boxW}px`, height: `${boxH}px` } : undefined}
+                >
+                  <canvas ref={previewCanvasRef} className="preview-canvas" />
+                  {guideW > 0 && guideH > 0 && (
+                    <div
+                      className="frame-guide"
+                      aria-hidden="true"
+                      style={{ width: `${guideW}px`, height: `${guideH}px` }}
+                    >
+                      <span className="guide-hint">3:4 试衣区域 · 请站于框内</span>
+                    </div>
+                  )}
+                  {countdown !== null && countdown > 0 && (
+                    <div className="countdown-overlay" aria-live="assertive">
+                      {countdown}
+                    </div>
+                  )}
                 </div>
-                {countdown !== null && countdown > 0 && (
-                  <div className="countdown-overlay" aria-live="assertive">
-                    {countdown}
-                  </div>
-                )}
-              </div>
+              </>
             )}
           </>
         )}
@@ -393,19 +620,42 @@ function App() {
             <section className="garment-panel">
               <div className="panel-header">
                 <h2 className="panel-title">选择服装</h2>
-                <div className="mask-type-group" role="group" aria-label="试衣部位">
-                  {MASK_OPTIONS.map((opt) => (
-                    <button
-                      type="button"
-                      key={opt.value}
-                      className={`mask-pill${maskType === opt.value ? ' active' : ''}`}
-                      onClick={() => setMaskType(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                <div className="panel-options">
+                  <div className="mask-type-group" role="group" aria-label="试衣引擎">
+                    {ENGINE_OPTIONS.map((opt) => {
+                      const unconfigured = opt.value === 'dashscope' && !dashscopeAvailable
+                      return (
+                        <button
+                          type="button"
+                          key={opt.value}
+                          className={`mask-pill${selectedEngine === opt.value ? ' active' : ''}`}
+                          onClick={() => setSelectedEngine(opt.value)}
+                        >
+                          {opt.label}
+                          {unconfigured ? '（未配置Key）' : ''}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="mask-type-group" role="group" aria-label="试衣部位">
+                    {MASK_OPTIONS.map((opt) => (
+                      <button
+                        type="button"
+                        key={opt.value}
+                        className={`mask-pill${maskType === opt.value ? ' active' : ''}`}
+                        onClick={() => setMaskType(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+              {selectedEngine === 'dashscope' && !dashscopeAvailable && (
+                <div className="info-note">
+                  请在项目根目录 <code>.env</code> 中填入 <code>DASHSCOPE_API_KEY</code>（阿里云百炼控制台获取），保存后直接点击“开始试穿”即可生效，无需重启服务。
+                </div>
+              )}
               {tryOnError && <div className="error-note">{tryOnError}</div>}
               <div className="garment-grid">
                 {garments.map((g) => (
@@ -432,7 +682,9 @@ function App() {
         {stage === 'generating' && (
           <div className="generating-box">
             <div className="spinner" />
-            <p className="generating-text">正在生成试穿结果…</p>
+            <p className="generating-text">
+              正在通过 {ENGINE_LABELS[selectedEngine]} 生成试穿结果…
+            </p>
           </div>
         )}
 
@@ -446,8 +698,7 @@ function App() {
             )}
             <div className="result-wrap">
               <img className="result-img" src={resultImage} alt="试穿结果" />
-              {compareOriginal && <span className="compare-label">试穿效果</span>}
-              {resultMock && <span className="mock-badge">模拟结果 · AI 换装尚未接入</span>}
+              <span className="compare-label">试穿效果 · {ENGINE_LABELS[resultEngine]}</span>
             </div>
             {selectedGarment && (
               <div className="result-garment">

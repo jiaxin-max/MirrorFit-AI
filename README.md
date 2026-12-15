@@ -10,10 +10,12 @@ AI 智能试衣镜（虚拟试衣）本地原型应用。
 
 ## 功能特性
 
-- **实时镜像镜面预览**：基于浏览器 `getUserMedia` 实时镜像展示，支持多摄像头切换、3:4 试衣区域构图引导、立即拍照与 3 秒倒计时拍照。
+- **实时镜像镜面预览**：基于浏览器 `getUserMedia` + Canvas 实时镜像展示，支持多摄像头切换、物理竖装摄像头画面旋转（`0° / 90° / 180° / 270°` 并记忆设置）、立即拍照与 3 秒倒计时拍照。
+- **双引擎自由切换**：
+  - **阿里云百炼 AI 试衣（云端，推荐）**：调用通义千问图像编辑模型 `qwen-image-3.0`（支持切换 `qwen-image-3.0-pro`），人物图与去白边服装图直传生成，颜色、长短袖版型、男女体型与室内光影还原度高，国内直连无需代理。
+  - **CatVTON（本地 8 GB GPU 离线）**：基于 `SCHP-ATR + SCHP-LIP` 双模型联合掩码 + CatVTON（`bf16` + TF32）+ 羽化原图回贴，支持竖屏补边不裁切与服装图去白边。
 - **多部位虚拟试衣**：支持选择试衣部位（上装 `upper` / 下装 `lower` / 全身 `overall`），内置示例服装并支持本地上传服装图。
-- **8 GB 显存可跑的本地 AI 推理**：基于 SCHP（ATR 权重，免 DensePose/detectron2）自动生成掩码，并结合 CatVTON（`bf16` + TF32，768×1024）本地推理；后端支持推理互斥锁与 EXIF 旋转方向自动矫正。
-- **大屏友好结果展示**：支持试穿结果与原图对比、一键下载 PNG 结果、换衣重试以及超时/手动取消生成。
+- **大屏友好结果展示**：支持试穿结果与原图 1:1 对比、一键下载 PNG 结果、换衣重试以及超时/手动取消生成。
 
 ## 技术栈
 
@@ -62,17 +64,28 @@ pip install -r backend\requirements.txt
 
 并确认 `models\catvton\SCHP\exp-schp-201908301523-atr.pth` 已就绪。
 
-### 2. 启动后端服务
+### 2. 配置阿里云百炼 AI 试衣（可选，推荐）
 
-```powershell
-cd backend
-..\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000
+复制项目根目录下的 `.env.example` 为 `.env`（`.env` 已被 `.gitignore` 忽略），填入你的阿里云百炼 API Key：
+
+```dotenv
+# 阿里云百炼 AI 试衣（https://bailian.console.aliyun.com/）
+DASHSCOPE_API_KEY=你的_DashScope_API_Key
+DASHSCOPE_MODEL=qwen-image-3.0
 ```
 
-- 健康检查：`GET http://localhost:8000/health`（返回服务状态与模型加载状态 `model_loaded`）
-- 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`，其中 `mask_type` 支持 `upper` / `lower` / `overall`）
+保存后后端会自动读取，无需重启服务；前端选衣页即可直接切换到 **阿里云百炼**。
 
-### 3. 启动前端界面
+### 3. 启动后端服务
+
+```powershell
+.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+
+- 健康检查：`GET http://localhost:8000/health`（返回服务状态、本地模型加载状态与各引擎可用性）
+- 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`、`engine`，其中 `engine` 支持 `dashscope` / `catvton`）
+
+### 4. 启动前端界面
 
 ```powershell
 cd frontend

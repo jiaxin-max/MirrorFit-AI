@@ -18,8 +18,13 @@ for p in (str(BACKEND_DIR), str(VTON_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from app.vton_engine import VtonEngine  # noqa: E402
-from masking import SCHPMasker, VALID_MASK_TYPES  # noqa: E402
+from app.vton_engine import (  # noqa: E402
+    VtonEngine,
+    blend_with_feathered_mask,
+    prepare_person_canvas,
+    trim_garment_margins,
+)
+from masking import ATR_LABELS, LIP_LABELS, SCHPMasker, VALID_MASK_TYPES  # noqa: E402
 from model.SCHP import SCHP  # noqa: E402
 
 
@@ -121,10 +126,65 @@ class TestVtonUnits(unittest.TestCase):
         }
         # 全背景解析图，应触发回退躯干掩码而不报错
         masker.schp = MagicMock(return_value=Image.fromarray(np.zeros((100, 80), dtype=np.uint8)))
+        masker.schp_lip = None
         for mask_type in VALID_MASK_TYPES:
             mask = masker(Image.new("RGB", (80, 100)), mask_type=mask_type)
             self.assertEqual(mask.size, (80, 100))
             self.assertGreater(np.array(mask).sum(), 0)
+
+    def test_schp_masker_upper_includes_arms_and_protects_face(self) -> None:
+        masker = SCHPMasker.__new__(SCHPMasker)
+        masker.label_id = {name: i for i, name in enumerate(ATR_LABELS)}
+        masker.lip_label_id = {name: i for i, name in enumerate(LIP_LABELS)}
+
+        parse_atr = np.zeros((120, 100), dtype=np.uint8)
+        parse_atr[10:28, 40:60] = masker.label_id["Face"]
+        parse_atr[35:80, 30:70] = masker.label_id["Upper-clothes"]
+        parse_atr[40:95, 18:28] = masker.label_id["Left-arm"]
+        parse_atr[82:118, 30:70] = masker.label_id["Pants"]
+
+        masker.schp = MagicMock(return_value=Image.fromarray(parse_atr))
+        masker.schp_lip = None
+
+        mask = np.array(masker(Image.new("RGB", (100, 120)), mask_type="upper"))
+        # 躯干和手臂区域应被纳入掩码
+        self.assertEqual(mask[55, 50], 255)
+        self.assertEqual(mask[70, 23], 255)
+        # 脸部和裤子应严格保持 0（不被替换）
+        self.assertEqual(mask[18, 50], 0)
+        self.assertEqual(mask[100, 50], 0)
+
+    def test_blend_with_feathered_mask_preserves_unmasked_pixels(self) -> None:
+        generated = Image.new("RGB", (80, 80), (255, 0, 0))
+        original = Image.new("RGB", (80, 80), (0, 0, 255))
+        mask_arr = np.zeros((80, 80), dtype=np.uint8)
+        mask_arr[30:50, 30:50] = 255
+        mask = Image.fromarray(mask_arr)
+
+        blended = np.array(blend_with_feathered_mask(generated, original, mask, feather_px=7))
+        # 掩码中心应为生成图颜色（红），远离掩码的角落应完全保持原图颜色（蓝）
+        self.assertGreater(int(blended[40, 40, 0]), 240)
+        self.assertLess(int(blended[40, 40, 2]), 15)
+        self.assertEqual(tuple(blended[5, 5]), (0, 0, 255))
+
+    def test_trim_garment_margins_crops_excess_white_border(self) -> None:
+        img = Image.new("RGB", (400, 400), (255, 255, 255))
+        # 在中间画一块 100x120 的蓝色衣服
+        arr = np.array(img)
+        arr[140:260, 150:250] = (40, 120, 200)
+        trimmed = trim_garment_margins(Image.fromarray(arr))
+        self.assertLess(trimmed.size[0], 150)
+        self.assertLess(trimmed.size[1], 160)
+
+    def test_prepare_person_canvas_preserves_portrait_height_without_cropping(self) -> None:
+        portrait = Image.new("RGB", (1080, 1920), (100, 120, 140))
+        canvas, box = prepare_person_canvas(portrait, (768, 1024))
+        self.assertEqual(canvas.size, (768, 1024))
+        left, top, right, bottom = box
+        self.assertEqual(top, 0)
+        self.assertEqual(bottom, 1024)
+        self.assertGreater(left, 0)
+        self.assertEqual(right - left, 576)
 
 
 if __name__ == "__main__":

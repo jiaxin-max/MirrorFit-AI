@@ -28,6 +28,7 @@ data/output/*
 # Env & secrets
 .env
 .env.*
+!.env.example
 
 # OS
 Thumbs.db

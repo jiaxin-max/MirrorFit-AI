@@ -37,6 +37,49 @@ class TestTryOnApi(unittest.TestCase):
         data = resp.json()
         self.assertEqual(data["status"], "ok")
         self.assertIn("model_loaded", data)
+        self.assertIn("engines", data)
+        self.assertIn("dashscope", data["engines"])
+        self.assertIn("catvton", data["engines"])
+        self.assertNotIn("gemini", data["engines"])
+
+    def test_tryon_routes_to_dashscope_engine(self) -> None:
+        person_bytes = _make_png_bytes((108, 192))
+        cloth_bytes = _make_png_bytes((80, 80))
+        fake_output = Image.new("RGB", (108, 192), (100, 200, 190))
+
+        with (
+            patch.object(type(app_main.dashscope_engine), "is_configured", new_callable=lambda: property(lambda self: True)),
+            patch.object(app_main.dashscope_engine, "run", return_value=fake_output) as mock_ds,
+        ):
+            with TestClient(app_main.app) as client:
+                resp = client.post(
+                    "/tryon",
+                    files={
+                        "person_image": ("person.png", person_bytes, "image/png"),
+                        "garment_image": ("cloth.png", cloth_bytes, "image/png"),
+                    },
+                    data={"mask_type": "upper", "engine": "dashscope"},
+                )
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["engine"], "dashscope")
+        self.assertTrue(body["result_image"].startswith("data:image/png;base64,"))
+        mock_ds.assert_called_once()
+
+    def test_invalid_engine_returns_400(self) -> None:
+        img = _make_png_bytes()
+        with TestClient(app_main.app) as client:
+            resp = client.post(
+                "/tryon",
+                files={
+                    "person_image": ("person.png", img, "image/png"),
+                    "garment_image": ("cloth.png", img, "image/png"),
+                },
+                data={"engine": "unknown_engine"},
+            )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("engine", resp.json()["detail"])
 
     def test_invalid_mask_type_returns_400(self) -> None:
         img = _make_png_bytes()
