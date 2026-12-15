@@ -10,16 +10,25 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.dashscope_engine import DashScopeVtonEngine
 from app.vton_engine import VALID_MASK_TYPES, VtonEngine
+from app.wardrobe import WardrobeStore
 
 VALID_ENGINES = ("dashscope", "catvton")
 
 engine = VtonEngine()
 dashscope_engine = DashScopeVtonEngine()
+wardrobe = WardrobeStore()
+
+
+class GarmentUpdateRequest(BaseModel):
+    name: str | None = None
+    mask_type: str | None = None
 
 
 @asynccontextmanager
@@ -59,6 +68,57 @@ def health() -> dict:
             },
         },
     }
+
+
+@app.get("/garments")
+def list_garments() -> dict:
+    """获取本地持久化衣柜中的所有服装。"""
+    return {"items": wardrobe.list_items()}
+
+
+@app.post("/garments")
+async def upload_garment(
+    image: UploadFile = File(...),
+    name: str = Form(""),
+    mask_type: str = Form("upper"),
+) -> dict:
+    """上传并持久化保存一件服装到本地衣柜。"""
+    raw = await image.read()
+    display_name = name.strip() or (image.filename or "未命名服装")
+    try:
+        item = wardrobe.add_item(raw, name=display_name, mask_type=mask_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"item": item}
+
+
+@app.patch("/garments/{garment_id}")
+def update_garment(garment_id: str, body: GarmentUpdateRequest) -> dict:
+    """修改本地衣柜中服装的名称或适用部位。"""
+    try:
+        item = wardrobe.update_item(garment_id, name=body.name, mask_type=body.mask_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="服装不存在")
+    return {"item": item}
+
+
+@app.delete("/garments/{garment_id}")
+def delete_garment(garment_id: str) -> dict:
+    """删除本地衣柜中的一件服装。"""
+    if not wardrobe.delete_item(garment_id):
+        raise HTTPException(status_code=404, detail="服装不存在")
+    return {"deleted": True, "id": garment_id}
+
+
+@app.get("/garments/files/{filename}")
+def get_garment_file(filename: str) -> FileResponse:
+    """返回本地衣柜中保存的服装图片文件。"""
+    path = wardrobe.resolve_file(filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="服装图片不存在")
+    return FileResponse(path, media_type="image/jpeg")
 
 
 @app.post("/tryon")

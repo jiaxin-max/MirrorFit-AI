@@ -64,18 +64,18 @@ HEAD_PROTECT_PARTS = {
     "lip": ["Face", "Hair", "Hat", "Sunglasses"],
 }
 
-# 不同试衣类型额外需要严格保护的非目标部位
+# 不同试衣类型额外需要严格保护的非目标部位（不保护 Bag，避免胸前大块印花/字母被 ATR 误判成胸包而在掩码中间挖洞）
 EXTRA_PROTECT_PARTS = {
     "upper": {
-        "atr": ["Pants", "Skirt", "Left-leg", "Right-leg", "Left-shoe", "Right-shoe", "Bag"],
+        "atr": ["Pants", "Skirt", "Left-leg", "Right-leg", "Left-shoe", "Right-shoe"],
         "lip": ["Pants", "Skirt", "Left-leg", "Right-leg", "Left-shoe", "Right-shoe", "Socks"],
     },
     "lower": {
-        "atr": ["Upper-clothes", "Left-arm", "Right-arm", "Left-shoe", "Right-shoe", "Bag", "Scarf"],
+        "atr": ["Upper-clothes", "Left-arm", "Right-arm", "Left-shoe", "Right-shoe", "Scarf"],
         "lip": ["Upper-clothes", "Coat", "Left-arm", "Right-arm", "Left-shoe", "Right-shoe", "Socks", "Glove", "Scarf"],
     },
     "overall": {
-        "atr": ["Left-shoe", "Right-shoe", "Bag"],
+        "atr": ["Left-shoe", "Right-shoe"],
         "lip": ["Left-shoe", "Right-shoe", "Socks"],
     },
 }

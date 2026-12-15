@@ -3,6 +3,7 @@
   flex-direction: column;
   height: 100vh;
   height: 100svh;
+  background: radial-gradient(circle at 50% 0%, #151b28 0%, #0b0e14 60%);
 }
 
 .topbar {
@@ -10,14 +11,82 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px 32px;
+  padding: 14px 28px;
+  border-bottom: 1px solid rgba(44, 51, 68, 0.55);
+  background: rgba(11, 14, 20, 0.72);
+  backdrop-filter: blur(10px);
+  flex-wrap: wrap;
+}
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
 }
 
 .brand {
   margin: 0;
-  font-size: clamp(20px, 3vw, 40px);
+  font-size: clamp(22px, 2.4vmin, 36px);
   font-weight: 700;
   letter-spacing: 1px;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stepper li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: #6d778c;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.stepper li span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #1a1e28;
+  color: #8c96aa;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.stepper li.current {
+  color: #fff;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.5);
+}
+
+.stepper li.current span {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.stepper li.done {
+  color: #9aa3b5;
+}
+
+.stepper li.done span {
+  background: #233049;
+  color: #8fb8ff;
+}
+
+.fullscreen-btn {
+  white-space: nowrap;
 }
 
 .topbar-tools {
@@ -178,19 +247,37 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 20px;
-  padding: 24px 32px;
+  gap: 16px;
+  padding: 18px 28px;
+  border-top: 1px solid rgba(44, 51, 68, 0.55);
+  background: rgba(11, 14, 20, 0.78);
+  backdrop-filter: blur(10px);
+  flex-wrap: wrap;
 }
 
 .btn {
-  font-size: clamp(18px, 2vw, 26px);
-  padding: 14px 40px;
-  border-radius: 12px;
+  font-size: clamp(16px, 1.8vmin, 24px);
+  padding: 14px 32px;
+  border-radius: 14px;
   border: 1px solid #2c3344;
   background: #1a1e28;
   color: #e8eaf0;
   cursor: pointer;
-  transition: background 0.15s ease;
+  font-weight: 600;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:focus-visible,
+.rot-pill:focus-visible,
+.mask-pill:focus-visible,
+.filter-tab:focus-visible,
+.garment-card-body:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 .btn:hover:not(:disabled) {
@@ -294,12 +381,125 @@
   color: #fff;
 }
 
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.filter-tab {
+  font-size: 14px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #2c3344;
+  background: #14171f;
+  color: #9aa3b5;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.filter-tab:hover {
+  border-color: #3b82f6;
+  color: #e8eaf0;
+}
+
+.filter-tab.active {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: #3b82f6;
+  color: #fff;
+}
+
 .garment-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 16px;
   overflow-y: auto;
   align-content: start;
+}
+
+.garment-card-wrap {
+  display: flex;
+  flex-direction: column;
+  border: 3px solid #2c3344;
+  border-radius: 12px;
+  background: #14171f;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.garment-card-wrap:hover {
+  border-color: #3b82f6;
+}
+
+.garment-card-wrap.selected {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.garment-card-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: #e8eaf0;
+  font: inherit;
+  width: 100%;
+  text-align: center;
+}
+
+.garment-card-body img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.garment-badge {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 19, 28, 0.78);
+  color: #e8eaf0;
+  font-size: 12px;
+}
+
+.garment-actions {
+  display: flex;
+  border-top: 1px solid #242a38;
+}
+
+.card-action-btn {
+  flex: 1;
+  padding: 7px 0;
+  border: none;
+  background: transparent;
+  color: #9aa3b5;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.card-action-btn + .card-action-btn {
+  border-left: 1px solid #242a38;
+}
+
+.card-action-btn:hover {
+  background: #1e2433;
+  color: #e8eaf0;
+}
+
+.card-action-btn.danger:hover {
+  background: rgba(229, 72, 77, 0.18);
+  color: #ff8080;
 }
 
 .garment-card {
@@ -322,26 +522,23 @@
   border-color: #3b82f6;
 }
 
-.garment-card.selected {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
-}
-
-.garment-card img {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  border-radius: 8px;
-  background: #eef0f4;
-}
-
 .garment-name {
-  font-size: 16px;
+  font-size: 15px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .upload-card {
   justify-content: center;
   border-style: dashed;
+  min-height: 200px;
+}
+
+.upload-card.uploading {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .upload-plus {
@@ -352,6 +549,64 @@
 
 .upload-card input {
   display: none;
+}
+
+/* —— 编辑服装弹窗 —— */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 16px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 420px;
+  background: #14171f;
+  border: 1px solid #2c3344;
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 20px;
+  color: #e8eaf0;
+}
+
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: #9aa3b5;
+}
+
+.modal-field input {
+  font-size: 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #2c3344;
+  background: #0e1118;
+  color: #e8eaf0;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.btn-sm {
+  font-size: 15px;
+  padding: 10px 22px;
 }
 
 /* —— 生成中 —— */
@@ -385,23 +640,40 @@
 
 /* —— 结果阶段 —— */
 .result-stage {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 32px;
+  gap: 28px;
   width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.result-images {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
 }
 
 .result-wrap {
   position: relative;
-  max-width: 70%;
+  max-width: 100%;
   max-height: 100%;
+  height: 100%;
   display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .result-stage.comparing .result-wrap {
-  max-width: 38%;
+  flex: 1;
+  max-width: 48%;
 }
 
 .compare-label {
@@ -411,36 +683,61 @@
   transform: translateX(-50%);
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.68);
   color: #e8eaf0;
-  font-size: 15px;
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 .result-img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 12px;
+  border-radius: 14px;
 }
 
 .result-garment {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(20, 23, 31, 0.86);
+  border: 1px solid #2c3344;
+  max-width: 168px;
+  flex-shrink: 0;
 }
 
 .result-garment img {
   width: 120px;
   height: 120px;
-  object-fit: cover;
-  border-radius: 12px;
-  border: 2px solid #2c3344;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid #2c3344;
 }
 
-.result-garment span {
-  font-size: 16px;
-  color: #9aa3b5;
+.result-garment-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.result-garment-meta small {
+  font-size: 12px;
+  color: #6d778c;
+}
+
+.result-garment-meta span {
+  font-size: 15px;
+  color: #e8eaf0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .info-note {
@@ -467,4 +764,243 @@
   border: 1px solid #e5484d;
   color: #ff8080;
   font-size: 16px;
+}
+
+/* ==========================================================================
+   竖屏智能试衣镜专属响应式布局（适配 1080×1920 / 720×1280 等竖屏大屏）
+   ========================================================================== */
+@media (orientation: portrait), (max-aspect-ratio: 1 / 1) {
+  .topbar {
+    padding: 14px 20px;
+    gap: 10px;
+  }
+
+  .brand-group {
+    gap: 12px;
+  }
+
+  .brand {
+    font-size: clamp(22px, 3.2vw, 34px);
+  }
+
+  .topbar-tools {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .stage {
+    padding: 12px 16px;
+  }
+
+  /* 选衣阶段：改为上下分层（上半区完整展示竖屏人像，下半区全宽电子衣柜） */
+  .select-layout {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .person-panel {
+    flex: 0 0 42%;
+    min-height: 0;
+    gap: 8px;
+    align-items: center;
+    background: rgba(14, 17, 24, 0.72);
+    border: 1px solid rgba(44, 51, 68, 0.7);
+    border-radius: 16px;
+    padding: 12px;
+  }
+
+  .person-panel .panel-title {
+    align-self: flex-start;
+    font-size: clamp(16px, 2.2vw, 22px);
+  }
+
+  .person-panel img {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+  }
+
+  .garment-panel {
+    flex: 1;
+    min-height: 0;
+    gap: 12px;
+    background: rgba(14, 17, 24, 0.72);
+    border: 1px solid rgba(44, 51, 68, 0.7);
+    border-radius: 16px;
+    padding: 14px;
+  }
+
+  .panel-header {
+    gap: 10px;
+  }
+
+  .panel-title {
+    font-size: clamp(18px, 2.4vw, 24px);
+  }
+
+  .panel-options {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mask-pill {
+    font-size: clamp(14px, 1.8vw, 18px);
+    padding: 8px 14px;
+  }
+
+  .filter-tab {
+    font-size: clamp(13px, 1.7vw, 17px);
+    padding: 7px 14px;
+  }
+
+  .garment-grid {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 14px;
+    padding-right: 4px;
+  }
+
+  .upload-card {
+    min-height: 185px;
+  }
+
+  /* 结果阶段：竖屏最大化镜面展示，服装信息沉底紧凑横排 */
+  .result-stage {
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .result-images {
+    width: 100%;
+    flex: 1;
+    gap: 12px;
+  }
+
+  .result-stage.comparing .result-wrap {
+    max-width: 49%;
+  }
+
+  .result-garment {
+    flex-direction: row;
+    width: 100%;
+    max-width: none;
+    padding: 10px 16px;
+    gap: 14px;
+    justify-content: flex-start;
+  }
+
+  .result-garment img {
+    width: 64px;
+    height: 64px;
+  }
+
+  .result-garment-meta {
+    align-items: flex-start;
+  }
+
+  .result-garment-meta span {
+    max-width: 65vw;
+    font-size: 16px;
+  }
+
+  /* 底部按钮栏：竖屏下自动双列等宽网格，不溢出且方便大屏操作 */
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px 20px 22px;
+  }
+
+  .controls > .btn:only-child {
+    grid-column: 1 / -1;
+  }
+
+  .controls .btn {
+    width: 100%;
+    min-height: 56px;
+    padding: 14px 16px;
+    font-size: clamp(17px, 2.2vw, 24px);
+  }
+}
+
+/* 1080×1920 等高分辨率大尺寸竖屏（如 55 英寸试衣镜）放大可读性与卡片尺寸 */
+@media (orientation: portrait) and (min-width: 960px) and (min-height: 1500px) {
+  .topbar {
+    padding: 20px 32px;
+  }
+
+  .brand {
+    font-size: 36px;
+  }
+
+  .stepper li {
+    font-size: 18px;
+    padding: 6px 14px;
+  }
+
+  .stepper li span {
+    width: 26px;
+    height: 26px;
+    font-size: 15px;
+  }
+
+  .rot-pill,
+  .camera-switch,
+  .camera-switch select {
+    font-size: 18px;
+  }
+
+  .mask-pill {
+    font-size: 19px;
+    padding: 10px 20px;
+  }
+
+  .filter-tab {
+    font-size: 18px;
+    padding: 9px 18px;
+  }
+
+  .garment-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .garment-name {
+    font-size: 18px;
+  }
+
+  .card-action-btn {
+    padding: 10px 0;
+    font-size: 16px;
+  }
+
+  .compare-label {
+    font-size: 18px;
+    padding: 8px 18px;
+  }
+
+  .result-garment img {
+    width: 84px;
+    height: 84px;
+  }
+
+  .result-garment-meta small {
+    font-size: 15px;
+  }
+
+  .result-garment-meta span {
+    font-size: 20px;
+  }
+
+  .controls {
+    padding: 22px 32px 30px;
+    gap: 16px;
+  }
+
+  .controls .btn {
+    min-height: 74px;
+    font-size: 26px;
+    border-radius: 16px;
+  }
 }

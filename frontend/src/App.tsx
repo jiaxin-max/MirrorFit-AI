@@ -4,6 +4,7 @@ import './App.css'
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
 type MaskType = 'upper' | 'lower' | 'overall'
+type GarmentFilter = 'all' | 'mine' | MaskType
 type TryOnEngine = 'dashscope' | 'catvton'
 type CameraRotation = 0 | 90 | 180 | 270
 
@@ -15,6 +16,15 @@ interface CameraDevice {
 interface Garment {
   id: string
   name: string
+  image: string
+  maskType: MaskType
+  builtIn?: boolean
+}
+
+interface ApiGarment {
+  id: string
+  name: string
+  mask_type: MaskType
   image: string
 }
 
@@ -35,13 +45,27 @@ function loadSavedRotation(): CameraRotation {
 }
 
 const INITIAL_GARMENTS: Garment[] = [
-  { id: 'garment-1', name: '示例上衣 1', image: '/garments/garment-1.jpg' },
-  { id: 'garment-2', name: '示例上衣 2', image: '/garments/garment-2.jpg' },
-  { id: 'garment-3', name: '示例上衣 3', image: '/garments/garment-3.jpg' },
-  { id: 'garment-4', name: '示例上衣 4', image: '/garments/garment-4.jpg' },
+  { id: 'garment-1', name: '示例上衣 1', image: '/garments/garment-1.jpg', maskType: 'upper', builtIn: true },
+  { id: 'garment-2', name: '示例上衣 2', image: '/garments/garment-2.jpg', maskType: 'upper', builtIn: true },
+  { id: 'garment-3', name: '示例上衣 3', image: '/garments/garment-3.jpg', maskType: 'upper', builtIn: true },
+  { id: 'garment-4', name: '示例上衣 4', image: '/garments/garment-4.jpg', maskType: 'upper', builtIn: true },
 ]
 
 const MASK_OPTIONS: { value: MaskType; label: string }[] = [
+  { value: 'upper', label: '上装' },
+  { value: 'lower', label: '下装' },
+  { value: 'overall', label: '全身/连衣裙' },
+]
+
+const MASK_SHORT_LABELS: Record<MaskType, string> = {
+  upper: '上装',
+  lower: '下装',
+  overall: '全身',
+}
+
+const FILTER_OPTIONS: { value: GarmentFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'mine', label: '我的衣柜' },
   { value: 'upper', label: '上装' },
   { value: 'lower', label: '下装' },
   { value: 'overall', label: '全身/连衣裙' },
@@ -132,8 +156,17 @@ function App() {
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
 
   const [countdown, setCountdown] = useState<number | null>(null)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [photo, setPhoto] = useState<string | null>(null)
-  const [garments, setGarments] = useState<Garment[]>(INITIAL_GARMENTS)
+  const [savedGarments, setSavedGarments] = useState<Garment[]>([])
+  const [garmentFilter, setGarmentFilter] = useState<GarmentFilter>('all')
+  const [uploadingGarment, setUploadingGarment] = useState(false)
+  const [editingGarment, setEditingGarment] = useState<{
+    id: string
+    name: string
+    maskType: MaskType
+  } | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
   const [maskType, setMaskType] = useState<MaskType>('upper')
   const [selectedEngine, setSelectedEngine] = useState<TryOnEngine>('catvton')
@@ -143,6 +176,29 @@ function App() {
   const [compareOriginal, setCompareOriginal] = useState(false)
   const [tryOnError, setTryOnError] = useState('')
   const engineInitializedRef = useRef(false)
+
+  const mapApiGarment = useCallback((item: ApiGarment): Garment => {
+    const validType: MaskType =
+      item.mask_type === 'lower' || item.mask_type === 'overall' ? item.mask_type : 'upper'
+    return {
+      id: item.id,
+      name: item.name,
+      image: item.image.startsWith('http') ? item.image : `${API_BASE}${item.image}`,
+      maskType: validType,
+      builtIn: false,
+    }
+  }, [])
+
+  const fetchSavedGarments = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/garments`)
+      if (!res.ok) return
+      const data = (await res.json()) as { items?: ApiGarment[] }
+      setSavedGarments((data.items ?? []).map(mapApiGarment))
+    } catch {
+      // 后端尚未启动时忽略
+    }
+  }, [mapApiGarment])
 
   const applyHealth = useCallback(
     (data: {
@@ -196,10 +252,19 @@ function App() {
         }
       })
       .catch(() => {})
+    fetch(`${API_BASE}/garments`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          const items = ((data as { items?: ApiGarment[] }).items ?? []).map(mapApiGarment)
+          setSavedGarments(items)
+        }
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [applyHealth])
+  }, [applyHealth, mapApiGarment])
 
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node
@@ -353,6 +418,20 @@ function App() {
   }, [rotation])
 
   useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {})
+    } else {
+      void document.documentElement.requestFullscreen().catch(() => {})
+    }
+  }
+
+  useEffect(() => {
     if (countdown === null) return
     const timer = window.setTimeout(() => {
       if (countdown <= 1) {
@@ -364,6 +443,26 @@ function App() {
     }, 1000)
     return () => window.clearTimeout(timer)
   }, [countdown, captureFrame])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+        if (e.key === 'Escape' && editingGarment) {
+          setEditingGarment(null)
+        }
+        return
+      }
+      if (e.key === 'Escape' && editingGarment) {
+        setEditingGarment(null)
+      } else if (e.code === 'Space' && stage === 'live' && cameraState === 'live' && countdown === null) {
+        e.preventDefault()
+        captureFrame()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [stage, cameraState, countdown, editingGarment, captureFrame])
 
   const handleSwitch = (deviceId: string) => {
     setCountdown(null)
@@ -391,22 +490,125 @@ function App() {
 
   const handleSelectGarment = () => {
     void refreshHealth()
+    void fetchSavedGarments()
     setStage('select')
   }
 
-  const handleUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const image = reader.result as string
-      const g: Garment = { id: `upload-${Date.now()}`, name: file.name, image }
-      setGarments((prev) => [...prev, g])
-      setSelectedGarmentId(g.id)
-    }
-    reader.readAsDataURL(file)
     e.target.value = ''
+    if (!file) return
+
+    setTryOnError('')
+    setUploadingGarment(true)
+    try {
+      const form = new FormData()
+      form.append('image', file, file.name)
+      form.append('name', file.name)
+      form.append('mask_type', maskType)
+
+      const res = await fetch(`${API_BASE}/garments`, { method: 'POST', body: form })
+      if (!res.ok) {
+        let detail = `上传失败（${res.status}）`
+        try {
+          const errJson = (await res.json()) as { detail?: string }
+          if (errJson.detail) detail = errJson.detail
+        } catch {
+          // 忽略非 JSON 错误体
+        }
+        throw new Error(detail)
+      }
+      const data = (await res.json()) as { item: ApiGarment }
+      const added = mapApiGarment(data.item)
+      setSavedGarments((prev) => [added, ...prev])
+      setSelectedGarmentId(added.id)
+      setMaskType(added.maskType)
+    } catch (err) {
+      setTryOnError(
+        err instanceof Error
+          ? `保存服装失败：${err.message}（请确认后端已启动）`
+          : '保存服装失败，请确认后端已启动',
+      )
+    } finally {
+      setUploadingGarment(false)
+    }
   }
+
+  const handlePickGarment = (g: Garment) => {
+    setSelectedGarmentId(g.id)
+    setMaskType(g.maskType)
+  }
+
+  const handleDeleteGarment = async (g: Garment) => {
+    if (!window.confirm(`确定要从本地衣柜中删除「${g.name}」吗？`)) return
+    setTryOnError('')
+    try {
+      const res = await fetch(`${API_BASE}/garments/${encodeURIComponent(g.id)}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        throw new Error(`删除失败（${res.status}）`)
+      }
+      setSavedGarments((prev) => prev.filter((item) => item.id !== g.id))
+      if (selectedGarmentId === g.id) {
+        setSelectedGarmentId(null)
+      }
+    } catch (err) {
+      setTryOnError(err instanceof Error ? err.message : '删除服装失败')
+    }
+  }
+
+  const handleSaveGarmentEdit = async () => {
+    if (!editingGarment) return
+    const cleanName = editingGarment.name.trim()
+    if (!cleanName) {
+      setTryOnError('服装名称不能为空')
+      return
+    }
+    setSavingEdit(true)
+    setTryOnError('')
+    try {
+      const res = await fetch(
+        `${API_BASE}/garments/${encodeURIComponent(editingGarment.id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            mask_type: editingGarment.maskType,
+          }),
+        },
+      )
+      if (!res.ok) {
+        let detail = `修改失败（${res.status}）`
+        try {
+          const errJson = (await res.json()) as { detail?: string }
+          if (errJson.detail) detail = errJson.detail
+        } catch {
+          // 忽略非 JSON 错误体
+        }
+        throw new Error(detail)
+      }
+      const data = (await res.json()) as { item: ApiGarment }
+      const updated = mapApiGarment(data.item)
+      setSavedGarments((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+      if (selectedGarmentId === updated.id) {
+        setMaskType(updated.maskType)
+      }
+      setEditingGarment(null)
+    } catch (err) {
+      setTryOnError(err instanceof Error ? err.message : '修改服装失败')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  const garments = [...savedGarments, ...INITIAL_GARMENTS]
+  const visibleGarments = garments.filter((g) => {
+    if (garmentFilter === 'all') return true
+    if (garmentFilter === 'mine') return !g.builtIn
+    return g.maskType === garmentFilter
+  })
 
   const handleTryOn = async () => {
     if (!selectedGarmentId || !photo) return
@@ -520,39 +722,64 @@ function App() {
   const guideW = showCropGuide ? Math.floor(boxH * targetRatio) : 0
   const guideH = showCropGuide ? boxH : 0
 
+  const activeStep = stage === 'live' || stage === 'captured' ? 1 : stage === 'select' ? 2 : 3
+
   return (
     <div className="app">
       <header className="topbar">
-        <h1 className="brand">MirrorFit AI</h1>
-        {stage === 'live' && cameraState === 'live' && (
-          <div className="topbar-tools">
-            <div className="rotation-switch" role="group" aria-label="画面旋转">
-              <span>旋转</span>
-              {ROTATION_OPTIONS.map((deg) => (
-                <button
-                  type="button"
-                  key={deg}
-                  className={`rot-pill${rotation === deg ? ' active' : ''}`}
-                  onClick={() => handleRotationChange(deg)}
-                >
-                  {deg}°
-                </button>
-              ))}
-            </div>
-            {cameras.length > 1 && (
-              <label className="camera-switch">
-                <span>摄像头</span>
-                <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
-                  {cameras.map((c) => (
-                    <option key={c.deviceId} value={c.deviceId}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
+        <div className="brand-group">
+          <h1 className="brand">MirrorFit AI</h1>
+          <ol className="stepper" aria-label="当前步骤">
+            <li className={activeStep === 1 ? 'current' : activeStep > 1 ? 'done' : ''}>
+              <span>1</span>拍照
+            </li>
+            <li className={activeStep === 2 ? 'current' : activeStep > 2 ? 'done' : ''}>
+              <span>2</span>选衣
+            </li>
+            <li className={activeStep === 3 ? 'current' : ''}>
+              <span>3</span>试穿
+            </li>
+          </ol>
+        </div>
+        <div className="topbar-tools">
+          {stage === 'live' && cameraState === 'live' && (
+            <>
+              <div className="rotation-switch" role="group" aria-label="画面旋转">
+                <span>旋转</span>
+                {ROTATION_OPTIONS.map((deg) => (
+                  <button
+                    type="button"
+                    key={deg}
+                    className={`rot-pill${rotation === deg ? ' active' : ''}`}
+                    onClick={() => handleRotationChange(deg)}
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+              {cameras.length > 1 && (
+                <label className="camera-switch">
+                  <span>摄像头</span>
+                  <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
+                    {cameras.map((c) => (
+                      <option key={c.deviceId} value={c.deviceId}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            className="rot-pill fullscreen-btn"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? '退出全屏' : '进入全屏'}
+          >
+            {isFullscreen ? '退出全屏' : '全屏'}
+          </button>
+        </div>
       </header>
 
       <main className="stage" ref={stageRef}>
@@ -657,24 +884,132 @@ function App() {
                 </div>
               )}
               {tryOnError && <div className="error-note">{tryOnError}</div>}
-              <div className="garment-grid">
-                {garments.map((g) => (
+              <div className="filter-bar" role="tablist" aria-label="衣柜筛选">
+                {FILTER_OPTIONS.map((opt) => (
                   <button
                     type="button"
-                    key={g.id}
-                    className={`garment-card${g.id === selectedGarmentId ? ' selected' : ''}`}
-                    onClick={() => setSelectedGarmentId(g.id)}
+                    key={opt.value}
+                    className={`filter-tab${garmentFilter === opt.value ? ' active' : ''}`}
+                    onClick={() => setGarmentFilter(opt.value)}
                   >
-                    <img src={g.image} alt={g.name} />
-                    <span className="garment-name">{g.name}</span>
+                    {opt.label}
+                    {opt.value === 'mine' ? ` (${savedGarments.length})` : ''}
                   </button>
                 ))}
-                <label className="garment-card upload-card">
-                  <span className="upload-plus">＋</span>
-                  <span className="garment-name">上传服装</span>
-                  <input type="file" accept="image/*" onChange={handleUpload} />
-                </label>
               </div>
+              <div className="garment-grid">
+                <label className={`garment-card upload-card${uploadingGarment ? ' uploading' : ''}`}>
+                  <span className="upload-plus">{uploadingGarment ? '…' : '＋'}</span>
+                  <span className="garment-name">
+                    {uploadingGarment ? '保存中…' : '上传并保存到衣柜'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingGarment}
+                    onChange={(e) => void handleUpload(e)}
+                  />
+                </label>
+                {visibleGarments.map((g) => (
+                  <div
+                    key={g.id}
+                    className={`garment-card-wrap${g.id === selectedGarmentId ? ' selected' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="garment-card-body"
+                      onClick={() => handlePickGarment(g)}
+                    >
+                      <span className="garment-badge">
+                        {g.builtIn ? '示例' : MASK_SHORT_LABELS[g.maskType]}
+                      </span>
+                      <img src={g.image} alt={g.name} />
+                      <span className="garment-name" title={g.name}>
+                        {g.name}
+                      </span>
+                    </button>
+                    {!g.builtIn && (
+                      <div className="garment-actions">
+                        <button
+                          type="button"
+                          className="card-action-btn"
+                          title="编辑名称与部位"
+                          onClick={() =>
+                            setEditingGarment({ id: g.id, name: g.name, maskType: g.maskType })
+                          }
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="card-action-btn danger"
+                          title="从衣柜删除"
+                          onClick={() => void handleDeleteGarment(g)}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {editingGarment && (
+                <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑服装">
+                  <div className="modal-card">
+                    <h3 className="modal-title">管理服装</h3>
+                    <label className="modal-field">
+                      <span>服装名称</span>
+                      <input
+                        type="text"
+                        value={editingGarment.name}
+                        maxLength={60}
+                        onChange={(e) =>
+                          setEditingGarment((prev) =>
+                            prev ? { ...prev, name: e.target.value } : null,
+                          )
+                        }
+                      />
+                    </label>
+                    <div className="modal-field">
+                      <span>默认试衣部位</span>
+                      <div className="mask-type-group">
+                        {MASK_OPTIONS.map((opt) => (
+                          <button
+                            type="button"
+                            key={opt.value}
+                            className={`mask-pill${editingGarment.maskType === opt.value ? ' active' : ''}`}
+                            onClick={() =>
+                              setEditingGarment((prev) =>
+                                prev ? { ...prev, maskType: opt.value } : null,
+                              )
+                            }
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="modal-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={savingEdit}
+                        onClick={() => setEditingGarment(null)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={savingEdit}
+                        onClick={() => void handleSaveGarmentEdit()}
+                      >
+                        {savingEdit ? '保存中…' : '保存'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </section>
           </div>
         )}
@@ -690,20 +1025,25 @@ function App() {
 
         {stage === 'result' && resultImage && (
           <div className={`result-stage${compareOriginal ? ' comparing' : ''}`}>
-            {compareOriginal && photo && (
+            <div className="result-images">
+              {compareOriginal && photo && (
+                <div className="result-wrap">
+                  <img className="result-img" src={photo} alt="拍摄原图" />
+                  <span className="compare-label">拍摄原图</span>
+                </div>
+              )}
               <div className="result-wrap">
-                <img className="result-img" src={photo} alt="拍摄原图" />
-                <span className="compare-label">拍摄原图</span>
+                <img className="result-img" src={resultImage} alt="试穿结果" />
+                <span className="compare-label">试穿效果 · {ENGINE_LABELS[resultEngine]}</span>
               </div>
-            )}
-            <div className="result-wrap">
-              <img className="result-img" src={resultImage} alt="试穿结果" />
-              <span className="compare-label">试穿效果 · {ENGINE_LABELS[resultEngine]}</span>
             </div>
             {selectedGarment && (
               <div className="result-garment">
                 <img src={selectedGarment.image} alt={selectedGarment.name} />
-                <span>{selectedGarment.name}</span>
+                <div className="result-garment-meta">
+                  <small>当前试穿</small>
+                  <span title={selectedGarment.name}>{selectedGarment.name}</span>
+                </div>
               </div>
             )}
           </div>

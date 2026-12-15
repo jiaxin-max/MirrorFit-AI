@@ -13,11 +13,13 @@ frontend/.vite/
 # Models (large weights — never commit)
 models/
 
-# Personal test images & generated outputs (privacy)
+# Personal test images, uploaded wardrobe & generated outputs (privacy)
 data/input/*
 data/output/*
+data/garments/*
 !data/input/.gitkeep
 !data/output/.gitkeep
+!data/garments/.gitkeep
 
 # IDE / tooling
 .codeartsdoer/

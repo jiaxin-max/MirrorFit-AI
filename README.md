@@ -14,7 +14,8 @@ AI 智能试衣镜（虚拟试衣）本地原型应用。
 - **双引擎自由切换**：
   - **阿里云百炼 AI 试衣（云端，推荐）**：调用通义千问图像编辑模型 `qwen-image-3.0`（支持切换 `qwen-image-3.0-pro`），人物图与去白边服装图直传生成，颜色、长短袖版型、男女体型与室内光影还原度高，国内直连无需代理。
   - **CatVTON（本地 8 GB GPU 离线）**：基于 `SCHP-ATR + SCHP-LIP` 双模型联合掩码 + CatVTON（`bf16` + TF32）+ 羽化原图回贴，支持竖屏补边不裁切与服装图去白边。
-- **多部位虚拟试衣**：支持选择试衣部位（上装 `upper` / 下装 `lower` / 全身 `overall`），内置示例服装并支持本地上传服装图。
+- **本地持久化电子衣柜**：上传的服装会自动保存到 `data/garments/`（已被 `.gitignore` 排除），刷新页面或重启服务不丢失；支持重命名、设置默认试衣部位（选中服装时自动联动）、按部位筛选与删除。
+- **多部位虚拟试衣**：支持选择试衣部位（上装 `upper` / 下装 `lower` / 全身 `overall`），内置示例服装并支持管理个人衣柜。
 - **大屏友好结果展示**：支持试穿结果与原图 1:1 对比、一键下载 PNG 结果、换衣重试以及超时/手动取消生成。
 
 ## 技术栈
@@ -83,6 +84,7 @@ DASHSCOPE_MODEL=qwen-image-3.0
 ```
 
 - 健康检查：`GET http://localhost:8000/health`（返回服务状态、本地模型加载状态与各引擎可用性）
+- 本地衣柜：`GET/POST /garments`、`PATCH/DELETE /garments/{id}`、`GET /garments/files/{filename}`
 - 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`、`engine`，其中 `engine` 支持 `dashscope` / `catvton`）
 
 ### 4. 启动前端界面

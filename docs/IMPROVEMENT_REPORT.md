@@ -34,7 +34,19 @@
   - 支持 3 秒倒计时拍照、请求超时与手动取消（`AbortController`）、结果页「对比原图」与 PNG 一键下载；
   - 清理已废弃的 `resultMock` / `.mock-badge` 代码。
 
-### 4. 冗余文件清理与测试覆盖
+### 4. 本地持久化电子衣柜与竖屏大屏优化
+- **本地电子衣柜**（[backend/app/wardrobe.py](file:///d:/MirrorFit%20AI/backend/app/wardrobe.py)、[backend/app/main.py](file:///d:/MirrorFit%20AI/backend/app/main.py)、[backend/tests/test_wardrobe.py](file:///d:/MirrorFit%20AI/backend/tests/test_wardrobe.py)）：
+  - 上传服装持久化保存至 `data/garments/`（图片 + `index.json`，已在 `.gitignore` 排除），刷新页面或重启服务不丢失；
+  - 自动纠正 EXIF 旋转并将透明 PNG 铺白底，提供 `GET/POST /garments`、`PATCH/DELETE /garments/{id}`、`GET /garments/files/{filename}` 完整 CRUD 接口；
+  - 前端支持按「全部 / 我的衣柜 / 上装 / 下装 / 全身」筛选、点击服装自动联动部位、弹窗重命名与改分类、以及确认删除。
+- **竖屏大屏专属布局**（[frontend/src/App.tsx](file:///d:/MirrorFit%20AI/frontend/src/App.tsx)、[frontend/src/App.css](file:///d:/MirrorFit%20AI/frontend/src/App.css)）：
+  - 针对 `1080×1920` / `720×1280` 竖屏试衣镜重构排版：选衣页改为上下分层（上半区人物照 + 下半区全宽多列衣柜），结果页最大化镜面视野，底部控制栏改为双列等宽网格并放大高分大屏字号与按钮高度；
+  - 新增顶部 3 步进度条、一键「全屏 / 退出全屏」按钮以及 `Space` 快捷拍照 / `Esc` 关弹窗快捷键。
+- **防原衣字母/印花残留修复**：
+  - [backend/app/dashscope_engine.py](file:///d:/MirrorFit%20AI/backend/app/dashscope_engine.py) 强化提示词与反向提示词，禁止原衣文字/印花透传到新服装；
+  - [backend/app/vton/masking.py](file:///d:/MirrorFit%20AI/backend/app/vton/masking.py) 移除 `Bag` 保护，防止胸前黑框字母被 `SCHP-ATR` 误判成胸包而在掩码中间挖洞。
+
+### 5. 冗余文件清理与测试覆盖
 - 删除废弃的 `backend/scripts/spike_catvton.py`、空占位文件 `backend/.gitkeep` 与 `docs/.gitkeep`、空目录 `frontend/src/assets/`，以及 `data/output/` 下的临时调试产物；
 - 完善 [backend/requirements.txt](file:///d:/MirrorFit%20AI/backend/requirements.txt) 与 [README.md](file:///d:/MirrorFit%20AI/README.md)；
-- 后端单元测试与 API 测试（[test_api.py](file:///d:/MirrorFit%20AI/backend/tests/test_api.py)、[test_dashscope_engine.py](file:///d:/MirrorFit%20AI/backend/tests/test_dashscope_engine.py)、[test_vton_units.py](file:///d:/MirrorFit%20AI/backend/tests/test_vton_units.py)）覆盖全部核心路径。
+- 后端单元测试与 API 测试（[test_api.py](file:///d:/MirrorFit%20AI/backend/tests/test_api.py)、[test_dashscope_engine.py](file:///d:/MirrorFit%20AI/backend/tests/test_dashscope_engine.py)、[test_vton_units.py](file:///d:/MirrorFit%20AI/backend/tests/test_vton_units.py)、[test_wardrobe.py](file:///d:/MirrorFit%20AI/backend/tests/test_wardrobe.py)）共 22 项全部通过。
