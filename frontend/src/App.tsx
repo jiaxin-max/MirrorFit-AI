@@ -1061,7 +1061,7 @@ function App() {
             key="stage-result"
           >
             <div className="result-main-col">
-              <p className="ai-notice">部分场景下模型推理可能失误，模型准确率0.857</p>
+              <p className="ai-notice">AI生成效果仅供参考，实际穿着效果以实物为准</p>
               <div className="result-images">
                 {photo && (
                   <div
