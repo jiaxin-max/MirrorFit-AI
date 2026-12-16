@@ -29,6 +29,11 @@ wardrobe = WardrobeStore()
 class GarmentUpdateRequest(BaseModel):
     name: str | None = None
     mask_type: str | None = None
+    tags: list[str] | None = None
+    original_price: float | None = None
+    sale_price: float | None = None
+    discount_label: str | None = None
+    discount_period: str | None = None
 
 
 @asynccontextmanager
@@ -72,8 +77,8 @@ def health() -> dict:
 
 @app.get("/garments")
 def list_garments() -> dict:
-    """获取本地持久化衣柜中的所有服装。"""
-    return {"items": wardrobe.list_items()}
+    """获取本地持久化衣柜中的所有服装（含同步版本号）。"""
+    return {"items": wardrobe.list_items(), "version": wardrobe.version}
 
 
 @app.post("/garments")
@@ -81,35 +86,59 @@ async def upload_garment(
     image: UploadFile = File(...),
     name: str = Form(""),
     mask_type: str = Form("upper"),
+    tags: str = Form("[]"),
+    original_price: str = Form(""),
+    sale_price: str = Form(""),
+    discount_label: str = Form(""),
+    discount_period: str = Form(""),
 ) -> dict:
-    """上传并持久化保存一件服装到本地衣柜。"""
+    """商户端上传并持久化保存一件服装（含标签与价格折扣信息）。"""
     raw = await image.read()
     display_name = name.strip() or (image.filename or "未命名服装")
     try:
-        item = wardrobe.add_item(raw, name=display_name, mask_type=mask_type)
+        item = wardrobe.add_item(
+            raw,
+            name=display_name,
+            mask_type=mask_type,
+            tags=tags,
+            original_price=original_price,
+            sale_price=sale_price,
+            discount_label=discount_label,
+            discount_period=discount_period,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"item": item}
+    return {"item": item, "version": wardrobe.version}
 
 
 @app.patch("/garments/{garment_id}")
 def update_garment(garment_id: str, body: GarmentUpdateRequest) -> dict:
-    """修改本地衣柜中服装的名称或适用部位。"""
+    """商户端修改服装名称、适用部位、自定义标签及价格折扣信息。"""
     try:
-        item = wardrobe.update_item(garment_id, name=body.name, mask_type=body.mask_type)
+        item = wardrobe.update_item(
+            garment_id,
+            name=body.name,
+            mask_type=body.mask_type,
+            tags=body.tags,
+            original_price=body.original_price,
+            sale_price=body.sale_price,
+            discount_label=body.discount_label,
+            discount_period=body.discount_period,
+            fields_set=set(body.model_fields_set),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if item is None:
         raise HTTPException(status_code=404, detail="服装不存在")
-    return {"item": item}
+    return {"item": item, "version": wardrobe.version}
 
 
 @app.delete("/garments/{garment_id}")
 def delete_garment(garment_id: str) -> dict:
-    """删除本地衣柜中的一件服装。"""
+    """商户端删除一件服装。"""
     if not wardrobe.delete_item(garment_id):
         raise HTTPException(status_code=404, detail="服装不存在")
-    return {"deleted": True, "id": garment_id}
+    return {"deleted": True, "id": garment_id, "version": wardrobe.version}
 
 
 @app.get("/garments/files/{filename}")

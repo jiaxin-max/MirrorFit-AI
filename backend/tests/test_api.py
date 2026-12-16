@@ -2,7 +2,6 @@
 
 import base64
 import io
-import os
 import sys
 import unittest
 from pathlib import Path

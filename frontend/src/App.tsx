@@ -1,31 +1,26 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  API_BASE,
+  FILTER_OPTIONS,
+  MASK_SHORT_LABELS,
+  WARDROBE_SYNC_CHANNEL,
+  formatPrice,
+  getTagTone,
+  mapApiGarment,
+  type ApiGarment,
+  type Garment,
+  type GarmentFilter,
+} from './garmentTypes'
 import './App.css'
 
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
-type MaskType = 'upper' | 'lower' | 'overall'
-type GarmentFilter = 'all' | 'mine' | MaskType
 type TryOnEngine = 'dashscope' | 'catvton'
 type CameraRotation = 0 | 90 | 180 | 270
 
 interface CameraDevice {
   deviceId: string
   label: string
-}
-
-interface Garment {
-  id: string
-  name: string
-  image: string
-  maskType: MaskType
-  builtIn?: boolean
-}
-
-interface ApiGarment {
-  id: string
-  name: string
-  mask_type: MaskType
-  image: string
 }
 
 const ROTATION_OPTIONS: CameraRotation[] = [0, 90, 180, 270]
@@ -44,48 +39,20 @@ function loadSavedRotation(): CameraRotation {
   return 0
 }
 
-const INITIAL_GARMENTS: Garment[] = [
-  { id: 'garment-1', name: '示例上衣 1', image: '/garments/garment-1.jpg', maskType: 'upper', builtIn: true },
-  { id: 'garment-2', name: '示例上衣 2', image: '/garments/garment-2.jpg', maskType: 'upper', builtIn: true },
-  { id: 'garment-3', name: '示例上衣 3', image: '/garments/garment-3.jpg', maskType: 'upper', builtIn: true },
-  { id: 'garment-4', name: '示例上衣 4', image: '/garments/garment-4.jpg', maskType: 'upper', builtIn: true },
+const ENGINE_OPTIONS: { value: TryOnEngine; label: string; desc: string }[] = [
+  { value: 'dashscope', label: '高清云端试衣', desc: '阿里云百炼 · 色彩与细节还原更佳' },
+  { value: 'catvton', label: '本地离线试衣', desc: '本机 GPU 推理 · 零云端费用' },
 ]
 
-const MASK_OPTIONS: { value: MaskType; label: string }[] = [
-  { value: 'upper', label: '上装' },
-  { value: 'lower', label: '下装' },
-  { value: 'overall', label: '全身/连衣裙' },
+const GENERATING_TIPS = [
+  '正在为你智能量身剪裁…',
+  '正在自然融合面料质感与光影…',
+  '即将呈现你的专属试穿造型…',
 ]
-
-const MASK_SHORT_LABELS: Record<MaskType, string> = {
-  upper: '上装',
-  lower: '下装',
-  overall: '全身',
-}
-
-const FILTER_OPTIONS: { value: GarmentFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'mine', label: '我的衣柜' },
-  { value: 'upper', label: '上装' },
-  { value: 'lower', label: '下装' },
-  { value: 'overall', label: '全身/连衣裙' },
-]
-
-const ENGINE_OPTIONS: { value: TryOnEngine; label: string }[] = [
-  { value: 'dashscope', label: '阿里云百炼' },
-  { value: 'catvton', label: 'CatVTON 本地' },
-]
-
-const ENGINE_LABELS: Record<TryOnEngine, string> = {
-  dashscope: '阿里云百炼',
-  catvton: 'CatVTON 本地',
-}
-
-const API_BASE =
-  (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, '') ||
-  'http://localhost:8000'
 
 const TRYON_TIMEOUT_MS = 120_000
+const SYNC_POLL_MS = 5000
+const STAFF_SETTINGS_PIN = '1'
 
 function dataUrlToBlob(dataUrl: string): Blob {
   const [header, data] = dataUrl.split(',')
@@ -108,16 +75,16 @@ function cameraErrorMessage(err: unknown): string {
   if (err instanceof DOMException) {
     switch (err.name) {
       case 'NotAllowedError':
-        return '摄像头权限被拒绝，请在浏览器中允许访问摄像头。'
+        return '请在浏览器中允许使用摄像头，以便开启魔镜预览。'
       case 'NotFoundError':
-        return '未检测到摄像头设备。'
+        return '未检测到摄像头设备，请检查连接后重试。'
       case 'NotReadableError':
-        return '摄像头被其他程序占用或无法读取。'
+        return '摄像头正被其他程序占用，请关闭后重试。'
       default:
-        return `无法访问摄像头：${err.message}`
+        return `摄像头暂时无法启动：${err.message}`
     }
   }
-  return '无法访问摄像头。'
+  return '摄像头暂时无法启动，请稍后重试。'
 }
 
 function drawRotatedMirror(
@@ -139,12 +106,114 @@ function drawRotatedMirror(
   ctx.restore()
 }
 
+/* —— 精致线性 SVG 图标 —— */
+function IconCamera() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </svg>
+  )
+}
+
+function IconTimer() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 9v4l2.5 1.5" />
+      <path d="M9 2h6" />
+    </svg>
+  )
+}
+
+function IconSparkles() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z" />
+      <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
+    </svg>
+  )
+}
+
+function IconSettings() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  )
+}
+
+function IconCheck() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  )
+}
+
+function IconCompare() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <line x1="12" y1="4" x2="12" y2="20" />
+    </svg>
+  )
+}
+
+function IconDownload() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  )
+}
+
+function IconRefresh() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="23 4 23 10 17 10" />
+      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+    </svg>
+  )
+}
+
+function IconHanger() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 7a2 2 0 1 0-2-2" />
+      <path d="M12 7v2l8.5 5.4a1.5 1.5 0 0 1-.8 2.8H4.3a1.5 1.5 0 0 1-.8-2.8L12 9z" />
+    </svg>
+  )
+}
+
+function IconArrowRight() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="5" y1="12" x2="19" y2="12" />
+      <polyline points="12 5 19 12 12 19" />
+    </svg>
+  )
+}
+
+function IconClose() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  )
+}
+
 function App() {
   const stageRef = useRef<HTMLElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const wardrobeVersionRef = useRef<number | null>(null)
 
   const [stage, setStage] = useState<Stage>('live')
   const [cameraState, setCameraState] = useState<CameraState>('loading')
@@ -156,49 +225,45 @@ function App() {
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
 
   const [countdown, setCountdown] = useState<number | null>(null)
+  const [shutterFlash, setShutterFlash] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [settingsAuthOpen, setSettingsAuthOpen] = useState(false)
+  const [settingsPinInput, setSettingsPinInput] = useState('')
+  const [settingsPinError, setSettingsPinError] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [tipIndex, setTipIndex] = useState(0)
+
   const [photo, setPhoto] = useState<string | null>(null)
-  const [savedGarments, setSavedGarments] = useState<Garment[]>([])
+  const [garments, setGarments] = useState<Garment[]>([])
   const [garmentFilter, setGarmentFilter] = useState<GarmentFilter>('all')
-  const [uploadingGarment, setUploadingGarment] = useState(false)
-  const [editingGarment, setEditingGarment] = useState<{
-    id: string
-    name: string
-    maskType: MaskType
-  } | null>(null)
-  const [savingEdit, setSavingEdit] = useState(false)
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
-  const [maskType, setMaskType] = useState<MaskType>('upper')
   const [selectedEngine, setSelectedEngine] = useState<TryOnEngine>('catvton')
   const [dashscopeAvailable, setDashscopeAvailable] = useState(false)
-  const [resultEngine, setResultEngine] = useState<TryOnEngine>('catvton')
   const [resultImage, setResultImage] = useState<string | null>(null)
   const [compareOriginal, setCompareOriginal] = useState(false)
   const [tryOnError, setTryOnError] = useState('')
   const engineInitializedRef = useRef(false)
 
-  const mapApiGarment = useCallback((item: ApiGarment): Garment => {
-    const validType: MaskType =
-      item.mask_type === 'lower' || item.mask_type === 'overall' ? item.mask_type : 'upper'
-    return {
-      id: item.id,
-      name: item.name,
-      image: item.image.startsWith('http') ? item.image : `${API_BASE}${item.image}`,
-      maskType: validType,
-      builtIn: false,
-    }
-  }, [])
-
-  const fetchSavedGarments = useCallback(async () => {
+  const syncGarments = useCallback(async (force = false) => {
     try {
-      const res = await fetch(`${API_BASE}/garments`)
+      const res = await fetch(`${API_BASE}/garments`, { cache: 'no-store' })
       if (!res.ok) return
-      const data = (await res.json()) as { items?: ApiGarment[] }
-      setSavedGarments((data.items ?? []).map(mapApiGarment))
+      const data = (await res.json()) as { items?: ApiGarment[]; version?: number }
+      if (!force && typeof data.version === 'number' && data.version === wardrobeVersionRef.current) {
+        return
+      }
+      if (typeof data.version === 'number') {
+        wardrobeVersionRef.current = data.version
+      }
+      const nextItems = (data.items ?? []).map(mapApiGarment)
+      setGarments(nextItems)
+      setSelectedGarmentId((curr) =>
+        curr && !nextItems.some((item) => item.id === curr) ? null : curr,
+      )
     } catch {
       // 后端尚未启动时忽略
     }
-  }, [mapApiGarment])
+  }, [])
 
   const applyHealth = useCallback(
     (data: {
@@ -231,10 +296,11 @@ function App() {
       }
       applyHealth(data)
     } catch {
-      // 后端尚未启动时忽略，试穿时会给出错误提示
+      // 后端尚未启动时忽略
     }
   }, [applyHealth])
 
+  // 初始化 + 实时自动同步商户端商品更新（跨标签页 BroadcastChannel + 窗口聚焦 + 定时轮询）
   useEffect(() => {
     let cancelled = false
     fetch(`${API_BASE}/health`)
@@ -244,27 +310,59 @@ function App() {
           applyHealth(
             data as {
               default_engine?: TryOnEngine
-              engines?: {
-                dashscope?: { available?: boolean }
-              }
+              engines?: { dashscope?: { available?: boolean } }
             },
           )
         }
       })
       .catch(() => {})
-    fetch(`${API_BASE}/garments`)
+
+    fetch(`${API_BASE}/garments`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+      .then((data: { items?: ApiGarment[]; version?: number } | null) => {
         if (!cancelled && data) {
-          const items = ((data as { items?: ApiGarment[] }).items ?? []).map(mapApiGarment)
-          setSavedGarments(items)
+          if (typeof data.version === 'number') {
+            wardrobeVersionRef.current = data.version
+          }
+          setGarments((data.items ?? []).map(mapApiGarment))
         }
       })
       .catch(() => {})
+
+    let channel: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(WARDROBE_SYNC_CHANNEL)
+        channel.onmessage = () => {
+          void syncGarments(true)
+        }
+      } catch {
+        channel = null
+      }
+    }
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncGarments(false)
+      }
+    }
+    window.addEventListener('focus', onFocusOrVisible)
+    document.addEventListener('visibilitychange', onFocusOrVisible)
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncGarments(false)
+      }
+    }, SYNC_POLL_MS)
+
     return () => {
       cancelled = true
+      channel?.close()
+      window.removeEventListener('focus', onFocusOrVisible)
+      document.removeEventListener('visibilitychange', onFocusOrVisible)
+      window.clearInterval(pollTimer)
     }
-  }, [applyHealth, mapApiGarment])
+  }, [applyHealth, syncGarments])
 
   const attachStream = useCallback((node: HTMLVideoElement | null) => {
     videoRef.current = node
@@ -413,8 +511,13 @@ function App() {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     drawRotatedMirror(ctx, video, canvas.width, canvas.height, rotation)
-    setPhoto(canvas.toDataURL('image/jpeg', 0.92))
-    setStage('captured')
+    const capturedUrl = canvas.toDataURL('image/jpeg', 0.92)
+    setShutterFlash(true)
+    window.setTimeout(() => {
+      setShutterFlash(false)
+      setPhoto(capturedUrl)
+      setStage('captured')
+    }, 180)
   }, [rotation])
 
   useEffect(() => {
@@ -445,24 +548,75 @@ function App() {
   }, [countdown, captureFrame])
 
   useEffect(() => {
+    if (stage !== 'generating') return
+    const timer = window.setInterval(() => {
+      setTipIndex((prev) => (prev + 1) % GENERATING_TIPS.length)
+    }, 3500)
+    return () => window.clearInterval(timer)
+  }, [stage])
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
-        if (e.key === 'Escape' && editingGarment) {
-          setEditingGarment(null)
+        if (e.key === 'Escape') {
+          setSettingsAuthOpen(false)
+          setSettingsOpen(false)
         }
         return
       }
-      if (e.key === 'Escape' && editingGarment) {
-        setEditingGarment(null)
-      } else if (e.code === 'Space' && stage === 'live' && cameraState === 'live' && countdown === null) {
+      if (e.key === 'Escape') {
+        setSettingsAuthOpen(false)
+        setSettingsOpen(false)
+      } else if (
+        e.code === 'Space' &&
+        stage === 'live' &&
+        cameraState === 'live' &&
+        countdown === null &&
+        !settingsAuthOpen &&
+        !settingsOpen
+      ) {
         e.preventDefault()
         captureFrame()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [stage, cameraState, countdown, editingGarment, captureFrame])
+  }, [stage, cameraState, countdown, settingsAuthOpen, settingsOpen, captureFrame])
+
+  const handleOpenSettingsAuth = () => {
+    setSettingsPinInput('')
+    setSettingsPinError('')
+    setSettingsAuthOpen(true)
+  }
+
+  const handleVerifySettingsPin = () => {
+    if (settingsPinInput === STAFF_SETTINGS_PIN) {
+      setSettingsAuthOpen(false)
+      setSettingsPinInput('')
+      setSettingsPinError('')
+      void refreshHealth()
+      setSettingsOpen(true)
+    } else {
+      setSettingsPinError('密码不正确，请重新输入')
+      setSettingsPinInput('')
+    }
+  }
+
+  const handleNumpadDigit = (digit: string) => {
+    if (settingsPinError) setSettingsPinError('')
+    setSettingsPinInput((prev) => (prev.length >= 8 ? prev : prev + digit))
+  }
+
+  const handleNumpadBackspace = () => {
+    if (settingsPinError) setSettingsPinError('')
+    setSettingsPinInput((prev) => prev.slice(0, -1))
+  }
+
+  const handleNumpadClear = () => {
+    setSettingsPinError('')
+    setSettingsPinInput('')
+  }
 
   const handleSwitch = (deviceId: string) => {
     setCountdown(null)
@@ -490,123 +644,12 @@ function App() {
 
   const handleSelectGarment = () => {
     void refreshHealth()
-    void fetchSavedGarments()
+    void syncGarments(false)
     setStage('select')
   }
 
-  const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-
-    setTryOnError('')
-    setUploadingGarment(true)
-    try {
-      const form = new FormData()
-      form.append('image', file, file.name)
-      form.append('name', file.name)
-      form.append('mask_type', maskType)
-
-      const res = await fetch(`${API_BASE}/garments`, { method: 'POST', body: form })
-      if (!res.ok) {
-        let detail = `上传失败（${res.status}）`
-        try {
-          const errJson = (await res.json()) as { detail?: string }
-          if (errJson.detail) detail = errJson.detail
-        } catch {
-          // 忽略非 JSON 错误体
-        }
-        throw new Error(detail)
-      }
-      const data = (await res.json()) as { item: ApiGarment }
-      const added = mapApiGarment(data.item)
-      setSavedGarments((prev) => [added, ...prev])
-      setSelectedGarmentId(added.id)
-      setMaskType(added.maskType)
-    } catch (err) {
-      setTryOnError(
-        err instanceof Error
-          ? `保存服装失败：${err.message}（请确认后端已启动）`
-          : '保存服装失败，请确认后端已启动',
-      )
-    } finally {
-      setUploadingGarment(false)
-    }
-  }
-
-  const handlePickGarment = (g: Garment) => {
-    setSelectedGarmentId(g.id)
-    setMaskType(g.maskType)
-  }
-
-  const handleDeleteGarment = async (g: Garment) => {
-    if (!window.confirm(`确定要从本地衣柜中删除「${g.name}」吗？`)) return
-    setTryOnError('')
-    try {
-      const res = await fetch(`${API_BASE}/garments/${encodeURIComponent(g.id)}`, {
-        method: 'DELETE',
-      })
-      if (!res.ok) {
-        throw new Error(`删除失败（${res.status}）`)
-      }
-      setSavedGarments((prev) => prev.filter((item) => item.id !== g.id))
-      if (selectedGarmentId === g.id) {
-        setSelectedGarmentId(null)
-      }
-    } catch (err) {
-      setTryOnError(err instanceof Error ? err.message : '删除服装失败')
-    }
-  }
-
-  const handleSaveGarmentEdit = async () => {
-    if (!editingGarment) return
-    const cleanName = editingGarment.name.trim()
-    if (!cleanName) {
-      setTryOnError('服装名称不能为空')
-      return
-    }
-    setSavingEdit(true)
-    setTryOnError('')
-    try {
-      const res = await fetch(
-        `${API_BASE}/garments/${encodeURIComponent(editingGarment.id)}`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: cleanName,
-            mask_type: editingGarment.maskType,
-          }),
-        },
-      )
-      if (!res.ok) {
-        let detail = `修改失败（${res.status}）`
-        try {
-          const errJson = (await res.json()) as { detail?: string }
-          if (errJson.detail) detail = errJson.detail
-        } catch {
-          // 忽略非 JSON 错误体
-        }
-        throw new Error(detail)
-      }
-      const data = (await res.json()) as { item: ApiGarment }
-      const updated = mapApiGarment(data.item)
-      setSavedGarments((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
-      if (selectedGarmentId === updated.id) {
-        setMaskType(updated.maskType)
-      }
-      setEditingGarment(null)
-    } catch (err) {
-      setTryOnError(err instanceof Error ? err.message : '修改服装失败')
-    } finally {
-      setSavingEdit(false)
-    }
-  }
-
-  const garments = [...savedGarments, ...INITIAL_GARMENTS]
   const visibleGarments = garments.filter((g) => {
     if (garmentFilter === 'all') return true
-    if (garmentFilter === 'mine') return !g.builtIn
     return g.maskType === garmentFilter
   })
 
@@ -622,6 +665,7 @@ function App() {
 
     setTryOnError('')
     setCompareOriginal(false)
+    setTipIndex(0)
     setStage('generating')
 
     try {
@@ -637,7 +681,7 @@ function App() {
       const form = new FormData()
       form.append('person_image', personBlob, 'person.jpg')
       form.append('garment_image', garmentBlob, garmentName)
-      form.append('mask_type', maskType)
+      form.append('mask_type', garment.maskType)
       form.append('engine', selectedEngine)
 
       const res = await fetch(`${API_BASE}/tryon`, {
@@ -646,7 +690,7 @@ function App() {
         signal: controller.signal,
       })
       if (!res.ok) {
-        let detail = `请求失败（${res.status}）`
+        let detail = `服务暂时繁忙（${res.status}）`
         try {
           const errJson = (await res.json()) as { detail?: string }
           if (errJson.detail) detail = errJson.detail
@@ -657,20 +701,19 @@ function App() {
       }
       const data = await res.json()
       setResultImage(data.result_image ?? null)
-      setResultEngine(data.engine === 'dashscope' ? 'dashscope' : 'catvton')
       setStage('result')
     } catch (err) {
       if (controller.signal.aborted) {
         setTryOnError(
           controller.signal.reason === 'timeout'
-            ? '试穿生成超时，请检查后端状态后重试。'
-            : '已取消本次试穿生成。',
+            ? '试穿生成超时，请稍后再试。'
+            : '已取消本次试穿。',
         )
       } else {
         setTryOnError(
           err instanceof Error
-            ? `试穿请求失败：${err.message}（请确认后端已启动）`
-            : '试穿请求失败，请确认后端已启动',
+            ? `试穿暂未成功：${err.message}`
+            : '试穿暂未成功，请稍后重试。',
         )
       }
       setStage('select')
@@ -694,7 +737,11 @@ function App() {
     link.click()
   }
 
-  const handleChangeGarment = () => setStage('select')
+  const handleChangeGarment = () => {
+    void syncGarments(false)
+    setStage('select')
+  }
+
   const handleRestart = () => {
     abortRef.current?.abort('user')
     setCountdown(null)
@@ -717,7 +764,6 @@ function App() {
   const boxW = previewScale > 0 ? Math.floor(uprightW * previewScale) : 0
   const boxH = previewScale > 0 ? Math.floor(uprightH * previewScale) : 0
   const targetRatio = 3 / 4
-  // 仅横屏（宽高比大于 3:4）时后端会居中裁剪左右区域，竖屏将完整保留上下画面
   const showCropGuide = boxW > 0 && boxH > 0 && boxW / boxH > targetRatio + 0.02
   const guideW = showCropGuide ? Math.floor(boxH * targetRatio) : 0
   const guideH = showCropGuide ? boxH : 0
@@ -727,70 +773,51 @@ function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand-group">
-          <h1 className="brand">MirrorFit AI</h1>
-          <ol className="stepper" aria-label="当前步骤">
-            <li className={activeStep === 1 ? 'current' : activeStep > 1 ? 'done' : ''}>
-              <span>1</span>拍照
-            </li>
-            <li className={activeStep === 2 ? 'current' : activeStep > 2 ? 'done' : ''}>
-              <span>2</span>选衣
-            </li>
-            <li className={activeStep === 3 ? 'current' : ''}>
-              <span>3</span>试穿
-            </li>
-          </ol>
+        <div className="brand-block">
+          <h1 className="brand">MIRRORFIT</h1>
+          <span className="brand-sub">智能试衣镜</span>
         </div>
-        <div className="topbar-tools">
-          {stage === 'live' && cameraState === 'live' && (
-            <>
-              <div className="rotation-switch" role="group" aria-label="画面旋转">
-                <span>旋转</span>
-                {ROTATION_OPTIONS.map((deg) => (
-                  <button
-                    type="button"
-                    key={deg}
-                    className={`rot-pill${rotation === deg ? ' active' : ''}`}
-                    onClick={() => handleRotationChange(deg)}
-                  >
-                    {deg}°
-                  </button>
-                ))}
-              </div>
-              {cameras.length > 1 && (
-                <label className="camera-switch">
-                  <span>摄像头</span>
-                  <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
-                    {cameras.map((c) => (
-                      <option key={c.deviceId} value={c.deviceId}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </>
-          )}
-          <button
-            type="button"
-            className="rot-pill fullscreen-btn"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏' : '进入全屏'}
-          >
-            {isFullscreen ? '退出全屏' : '全屏'}
-          </button>
-        </div>
+
+        <ol className="stepper" aria-label="试衣步骤">
+          <li className={activeStep === 1 ? 'current' : activeStep > 1 ? 'done' : ''}>
+            <span className="step-dot">{activeStep > 1 ? <IconCheck /> : '1'}</span>
+            <em>镜前拍照</em>
+          </li>
+          <li className={activeStep === 2 ? 'current' : activeStep > 2 ? 'done' : ''}>
+            <span className="step-dot">{activeStep > 2 ? <IconCheck /> : '2'}</span>
+            <em>挑选款式</em>
+          </li>
+          <li className={activeStep === 3 ? 'current' : ''}>
+            <span className="step-dot">3</span>
+            <em>试穿效果</em>
+          </li>
+        </ol>
+
+        <button
+          type="button"
+          className="icon-btn settings-trigger"
+          onClick={handleOpenSettingsAuth}
+          title="门店设置"
+          aria-label="打开门店设置"
+        >
+          <IconSettings />
+        </button>
       </header>
 
       <main className="stage" ref={stageRef}>
         {stage === 'live' && (
           <>
-            {cameraState === 'loading' && <div className="message">正在启动摄像头…</div>}
+            {cameraState === 'loading' && (
+              <div className="state-card">
+                <div className="luxury-loader" />
+                <p className="state-title">正在唤醒智能魔镜…</p>
+              </div>
+            )}
             {cameraState === 'error' && (
-              <div className="message error">
-                <p>{cameraError}</p>
-                <button type="button" className="btn" onClick={() => startCamera(activeDeviceId)}>
-                  重试
+              <div className="state-card error">
+                <p className="state-title">{cameraError}</p>
+                <button type="button" className="btn btn-primary" onClick={() => startCamera(activeDeviceId)}>
+                  重新连接
                 </button>
               </div>
             )}
@@ -810,24 +837,37 @@ function App() {
                   }}
                 />
                 <div
-                  className="video-wrap"
+                  className="mirror-frame"
                   style={boxW > 0 && boxH > 0 ? { width: `${boxW}px`, height: `${boxH}px` } : undefined}
                 >
                   <canvas ref={previewCanvasRef} className="preview-canvas" />
-                  {guideW > 0 && guideH > 0 && (
+                  <div className="mirror-corners" aria-hidden="true">
+                    <span className="corner tl" />
+                    <span className="corner tr" />
+                    <span className="corner bl" />
+                    <span className="corner br" />
+                  </div>
+                  <div className="mirror-floating-tip">
+                    <IconSparkles />
+                    <span>请站在镜前，轻松拍下今日造型</span>
+                  </div>
+                  {showCropGuide && guideW > 0 && guideH > 0 && (
                     <div
                       className="frame-guide"
                       aria-hidden="true"
                       style={{ width: `${guideW}px`, height: `${guideH}px` }}
                     >
-                      <span className="guide-hint">3:4 试衣区域 · 请站于框内</span>
+                      <span className="guide-hint">建议站在框内</span>
                     </div>
                   )}
                   {countdown !== null && countdown > 0 && (
                     <div className="countdown-overlay" aria-live="assertive">
-                      {countdown}
+                      <div className="countdown-ring" key={countdown}>
+                        <span>{countdown}</span>
+                      </div>
                     </div>
                   )}
+                  {shutterFlash && <div className="shutter-flash" aria-hidden="true" />}
                 </div>
               </>
             )}
@@ -835,179 +875,153 @@ function App() {
         )}
 
         {stage === 'captured' && photo && (
-          <img className="mirror preview" src={photo} alt="已拍摄的照片" />
+          <div className="captured-frame stage-enter" key="stage-captured">
+            <img className="captured-img" src={photo} alt="已拍摄的照片" />
+            <div className="mirror-floating-tip bottom">
+              <span>造型已定格，接下来挑选喜欢的款式吧</span>
+            </div>
+          </div>
         )}
 
         {stage === 'select' && photo && (
-          <div className="select-layout">
-            <section className="person-panel">
-              <h2 className="panel-title">你的照片</h2>
-              <img src={photo} alt="人物照片" />
+          <div className="select-layout stage-enter" key="stage-select">
+            <section className="person-summary-card">
+              <div className="person-thumb-box">
+                <img src={photo} alt="你的照片" />
+              </div>
+              <div className="person-summary-info">
+                <span className="eyebrow">MY LOOK</span>
+                <h2 className="summary-title">挑选心仪款式</h2>
+                <p className="summary-desc">
+                  {selectedGarment
+                    ? '已自动匹配试穿部位，点击下方按钮立即体验上身效果'
+                    : garments.length > 0
+                      ? '轻点下方任意商品卡片，系统将自动匹配上装、下装或全身/套装/连衣裙试穿'
+                      : '门店正在上新中，请稍候片刻'}
+                </p>
+                {selectedGarment && (
+                  <div className="selected-preview-pill" key={selectedGarment.id}>
+                    <img src={selectedGarment.image} alt={selectedGarment.name} />
+                    <div className="selected-preview-meta">
+                      <strong title={selectedGarment.name}>{selectedGarment.name}</strong>
+                      <span>
+                        {MASK_SHORT_LABELS[selectedGarment.maskType]}
+                        {(selectedGarment.salePrice ?? selectedGarment.originalPrice) !== null
+                          ? ` · ${formatPrice(selectedGarment.salePrice ?? selectedGarment.originalPrice)}`
+                          : ''}
+                        {selectedGarment.discountLabel ? ` (${selectedGarment.discountLabel})` : ''}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
             </section>
-            <section className="garment-panel">
-              <div className="panel-header">
-                <h2 className="panel-title">选择服装</h2>
-                <div className="panel-options">
-                  <div className="mask-type-group" role="group" aria-label="试衣引擎">
-                    {ENGINE_OPTIONS.map((opt) => {
-                      const unconfigured = opt.value === 'dashscope' && !dashscopeAvailable
-                      return (
-                        <button
-                          type="button"
-                          key={opt.value}
-                          className={`mask-pill${selectedEngine === opt.value ? ' active' : ''}`}
-                          onClick={() => setSelectedEngine(opt.value)}
-                        >
-                          {opt.label}
-                          {unconfigured ? '（未配置Key）' : ''}
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <div className="mask-type-group" role="group" aria-label="试衣部位">
-                    {MASK_OPTIONS.map((opt) => (
-                      <button
-                        type="button"
-                        key={opt.value}
-                        className={`mask-pill${maskType === opt.value ? ' active' : ''}`}
-                        onClick={() => setMaskType(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              {selectedEngine === 'dashscope' && !dashscopeAvailable && (
-                <div className="info-note">
-                  请在项目根目录 <code>.env</code> 中填入 <code>DASHSCOPE_API_KEY</code>（阿里云百炼控制台获取），保存后直接点击“开始试穿”即可生效，无需重启服务。
-                </div>
-              )}
-              {tryOnError && <div className="error-note">{tryOnError}</div>}
-              <div className="filter-bar" role="tablist" aria-label="衣柜筛选">
-                {FILTER_OPTIONS.map((opt) => (
-                  <button
-                    type="button"
-                    key={opt.value}
-                    className={`filter-tab${garmentFilter === opt.value ? ' active' : ''}`}
-                    onClick={() => setGarmentFilter(opt.value)}
-                  >
-                    {opt.label}
-                    {opt.value === 'mine' ? ` (${savedGarments.length})` : ''}
-                  </button>
-                ))}
-              </div>
-              <div className="garment-grid">
-                <label className={`garment-card upload-card${uploadingGarment ? ' uploading' : ''}`}>
-                  <span className="upload-plus">{uploadingGarment ? '…' : '＋'}</span>
-                  <span className="garment-name">
-                    {uploadingGarment ? '保存中…' : '上传并保存到衣柜'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled={uploadingGarment}
-                    onChange={(e) => void handleUpload(e)}
-                  />
-                </label>
-                {visibleGarments.map((g) => (
-                  <div
-                    key={g.id}
-                    className={`garment-card-wrap${g.id === selectedGarmentId ? ' selected' : ''}`}
-                  >
+
+            <section className="wardrobe-sheet">
+              <div className="wardrobe-top">
+                <div className="filter-bar" role="tablist" aria-label="款式筛选">
+                  {FILTER_OPTIONS.map((opt) => (
                     <button
                       type="button"
-                      className="garment-card-body"
-                      onClick={() => handlePickGarment(g)}
+                      key={opt.value}
+                      className={`filter-tab${garmentFilter === opt.value ? ' active' : ''}`}
+                      onClick={() => setGarmentFilter(opt.value)}
                     >
-                      <span className="garment-badge">
-                        {g.builtIn ? '示例' : MASK_SHORT_LABELS[g.maskType]}
-                      </span>
-                      <img src={g.image} alt={g.name} />
-                      <span className="garment-name" title={g.name}>
-                        {g.name}
-                      </span>
+                      {opt.label}
+                      {opt.value === 'all' ? ` (${garments.length})` : ''}
                     </button>
-                    {!g.builtIn && (
-                      <div className="garment-actions">
-                        <button
-                          type="button"
-                          className="card-action-btn"
-                          title="编辑名称与部位"
-                          onClick={() =>
-                            setEditingGarment({ id: g.id, name: g.name, maskType: g.maskType })
-                          }
-                        >
-                          编辑
-                        </button>
-                        <button
-                          type="button"
-                          className="card-action-btn danger"
-                          title="从衣柜删除"
-                          onClick={() => void handleDeleteGarment(g)}
-                        >
-                          删除
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-              {editingGarment && (
-                <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑服装">
-                  <div className="modal-card">
-                    <h3 className="modal-title">管理服装</h3>
-                    <label className="modal-field">
-                      <span>服装名称</span>
-                      <input
-                        type="text"
-                        value={editingGarment.name}
-                        maxLength={60}
-                        onChange={(e) =>
-                          setEditingGarment((prev) =>
-                            prev ? { ...prev, name: e.target.value } : null,
-                          )
-                        }
-                      />
-                    </label>
-                    <div className="modal-field">
-                      <span>默认试衣部位</span>
-                      <div className="mask-type-group">
-                        {MASK_OPTIONS.map((opt) => (
-                          <button
-                            type="button"
-                            key={opt.value}
-                            className={`mask-pill${editingGarment.maskType === opt.value ? ' active' : ''}`}
-                            onClick={() =>
-                              setEditingGarment((prev) =>
-                                prev ? { ...prev, maskType: opt.value } : null,
+
+              {tryOnError && <div className="error-note">{tryOnError}</div>}
+
+              {visibleGarments.length === 0 ? (
+                <div className="empty-catalog-state">
+                  <IconHanger />
+                  <p>
+                    {garments.length === 0
+                      ? '门店正在上新中，敬请期待'
+                      : '当前分类暂无款式，可切换其他分类浏览'}
+                  </p>
+                </div>
+              ) : (
+                <div className="garment-grid" key={garmentFilter}>
+                  {visibleGarments.map((g) => {
+                    const isSelected = g.id === selectedGarmentId
+                    const displayPrice = g.salePrice ?? g.originalPrice
+                    const hasStrike =
+                      g.salePrice !== null &&
+                      g.originalPrice !== null &&
+                      g.originalPrice > g.salePrice
+                    return (
+                      <div
+                        key={g.id}
+                        className={`garment-card-wrap${isSelected ? ' selected' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="garment-card-body"
+                          onClick={() => setSelectedGarmentId(g.id)}
+                        >
+                          <div className="garment-img-stage">
+                            <img src={g.image} alt={g.name} />
+                            <span className="garment-badge">{MASK_SHORT_LABELS[g.maskType]}</span>
+                            {isSelected ? (
+                              <span className="selected-check" aria-label="已选中">
+                                <IconCheck />
+                              </span>
+                            ) : (
+                              g.discountLabel && (
+                                <span className="promo-corner-badge">{g.discountLabel}</span>
                               )
-                            }
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                            )}
+                          </div>
+
+                          <div className="garment-meta-block">
+                            <span className="garment-name" title={g.name}>
+                              {g.name}
+                            </span>
+
+                            {g.tags.length > 0 && (
+                              <div className="client-tag-row">
+                                {g.tags.slice(0, 4).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className={`client-tag tone-${getTagTone(tag)}`}
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {displayPrice !== null && (
+                              <div className="client-price-row">
+                                <strong className="client-sale-price">
+                                  {formatPrice(displayPrice)}
+                                </strong>
+                                {hasStrike && (
+                                  <del className="client-orig-price">
+                                    {formatPrice(g.originalPrice)}
+                                  </del>
+                                )}
+                                {g.discountLabel && isSelected && (
+                                  <span className="client-inline-disc">{g.discountLabel}</span>
+                                )}
+                              </div>
+                            )}
+
+                            {g.discountPeriod && (
+                              <span className="client-discount-period">
+                                优惠期：{g.discountPeriod}
+                              </span>
+                            )}
+                          </div>
+                        </button>
                       </div>
-                    </div>
-                    <div className="modal-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={savingEdit}
-                        onClick={() => setEditingGarment(null)}
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={savingEdit}
-                        onClick={() => void handleSaveGarmentEdit()}
-                      >
-                        {savingEdit ? '保存中…' : '保存'}
-                      </button>
-                    </div>
-                  </div>
+                    )
+                  })}
                 </div>
               )}
             </section>
@@ -1015,34 +1029,84 @@ function App() {
         )}
 
         {stage === 'generating' && (
-          <div className="generating-box">
-            <div className="spinner" />
-            <p className="generating-text">
-              正在通过 {ENGINE_LABELS[selectedEngine]} 生成试穿结果…
+          <div className="generating-card stage-enter" key="stage-generating">
+            <div className="generating-pair">
+              {photo && (
+                <div className="gen-thumb">
+                  <img src={photo} alt="你的照片" />
+                </div>
+              )}
+              <div className="gen-spark-badge">
+                <IconSparkles />
+              </div>
+              {selectedGarment && (
+                <div className="gen-thumb garment">
+                  <img src={selectedGarment.image} alt={selectedGarment.name} />
+                </div>
+              )}
+            </div>
+            <div className="shimmer-track">
+              <div className="shimmer-bar" />
+            </div>
+            <p className="generating-title tip-fade" key={tipIndex}>
+              {GENERATING_TIPS[tipIndex]}
             </p>
+            <p className="generating-sub">请稍候片刻，无需离开镜前</p>
           </div>
         )}
 
         {stage === 'result' && resultImage && (
-          <div className={`result-stage${compareOriginal ? ' comparing' : ''}`}>
-            <div className="result-images">
-              {compareOriginal && photo && (
-                <div className="result-wrap">
-                  <img className="result-img" src={photo} alt="拍摄原图" />
-                  <span className="compare-label">拍摄原图</span>
+          <div
+            className={`result-stage stage-enter${compareOriginal ? ' comparing' : ''}`}
+            key="stage-result"
+          >
+            <div className="result-main-col">
+              <p className="ai-notice">部分场景下模型推理可能失误，模型准确率0.857</p>
+              <div className="result-images">
+                {photo && (
+                  <div
+                    className={`compare-slot${compareOriginal ? ' open' : ''}`}
+                    aria-hidden={!compareOriginal}
+                  >
+                    <div className="result-wrap">
+                      <img className="result-img" src={photo} alt="试穿前" />
+                      <span className="compare-label">试穿前</span>
+                    </div>
+                  </div>
+                )}
+                <div className="after-slot">
+                  <div className="result-wrap result-unveil">
+                    <img className="result-img" src={resultImage} alt="试穿后" />
+                    <span className="compare-label">{compareOriginal ? '试穿后' : '试穿效果'}</span>
+                  </div>
                 </div>
-              )}
-              <div className="result-wrap">
-                <img className="result-img" src={resultImage} alt="试穿结果" />
-                <span className="compare-label">试穿效果 · {ENGINE_LABELS[resultEngine]}</span>
               </div>
+              <p className="ai-notice subtle">内容由AI生成，请注意甄别</p>
             </div>
             {selectedGarment && (
               <div className="result-garment">
                 <img src={selectedGarment.image} alt={selectedGarment.name} />
                 <div className="result-garment-meta">
-                  <small>当前试穿</small>
+                  <small>当前试穿 · {MASK_SHORT_LABELS[selectedGarment.maskType]}</small>
                   <span title={selectedGarment.name}>{selectedGarment.name}</span>
+                  {(selectedGarment.salePrice ?? selectedGarment.originalPrice) !== null && (
+                    <div className="result-price-line">
+                      <strong>
+                        {formatPrice(selectedGarment.salePrice ?? selectedGarment.originalPrice)}
+                      </strong>
+                      {selectedGarment.salePrice !== null &&
+                        selectedGarment.originalPrice !== null &&
+                        selectedGarment.originalPrice > selectedGarment.salePrice && (
+                          <del>{formatPrice(selectedGarment.originalPrice)}</del>
+                        )}
+                      {selectedGarment.discountLabel && (
+                        <em>{selectedGarment.discountLabel}</em>
+                      )}
+                    </div>
+                  )}
+                  {selectedGarment.discountPeriod && (
+                    <small className="result-period">优惠期：{selectedGarment.discountPeriod}</small>
+                  )}
                 </div>
               </div>
             )}
@@ -1054,16 +1118,19 @@ function App() {
         {stage === 'live' && cameraState === 'live' && (
           <>
             {countdown !== null ? (
-              <button type="button" className="btn" onClick={handleCancelCountdown}>
-                取消倒计时
+              <button type="button" className="btn btn-secondary" onClick={handleCancelCountdown}>
+                <IconClose />
+                <span>取消倒计时</span>
               </button>
             ) : (
               <>
-                <button type="button" className="btn" onClick={handleCountdownCapture}>
-                  3 秒倒计时拍照
+                <button type="button" className="btn btn-secondary" onClick={handleCapture}>
+                  <IconCamera />
+                  <span>立即拍照</span>
                 </button>
-                <button type="button" className="btn btn-primary" onClick={handleCapture}>
-                  立即拍照
+                <button type="button" className="btn btn-primary" onClick={handleCountdownCapture}>
+                  <IconTimer />
+                  <span>3 秒倒计时拍</span>
                 </button>
               </>
             )}
@@ -1072,19 +1139,22 @@ function App() {
 
         {stage === 'captured' && (
           <>
-            <button type="button" className="btn" onClick={handleRetake}>
-              重拍
+            <button type="button" className="btn btn-secondary" onClick={handleRetake}>
+              <IconRefresh />
+              <span>重新拍摄</span>
             </button>
             <button type="button" className="btn btn-primary" onClick={handleSelectGarment}>
-              选择服装 →
+              <span>去挑衣服</span>
+              <IconArrowRight />
             </button>
           </>
         )}
 
         {stage === 'select' && (
           <>
-            <button type="button" className="btn" onClick={handleRetake}>
-              重拍照片
+            <button type="button" className="btn btn-secondary" onClick={handleRetake}>
+              <IconRefresh />
+              <span>重拍照片</span>
             </button>
             <button
               type="button"
@@ -1092,14 +1162,16 @@ function App() {
               disabled={!selectedGarmentId}
               onClick={handleTryOn}
             >
-              开始试穿
+              <IconSparkles />
+              <span>{selectedGarment ? `试穿「${selectedGarment.name}」` : '开始试穿'}</span>
             </button>
           </>
         )}
 
         {stage === 'generating' && (
-          <button type="button" className="btn" onClick={handleCancelGenerate}>
-            取消生成
+          <button type="button" className="btn btn-secondary" onClick={handleCancelGenerate}>
+            <IconClose />
+            <span>取消本次试穿</span>
           </button>
         )}
 
@@ -1107,23 +1179,222 @@ function App() {
           <>
             <button
               type="button"
-              className="btn"
+              className={`btn btn-secondary${compareOriginal ? ' btn-active-toggle' : ''}`}
               onClick={() => setCompareOriginal((prev) => !prev)}
             >
-              {compareOriginal ? '仅看结果' : '对比原图'}
+              <IconCompare />
+              <span>{compareOriginal ? '仅看效果' : '对比原图'}</span>
             </button>
-            <button type="button" className="btn" onClick={handleDownloadResult}>
-              保存结果
+            <button type="button" className="btn btn-secondary" onClick={handleDownloadResult}>
+              <IconDownload />
+              <span>保存照片</span>
             </button>
-            <button type="button" className="btn" onClick={handleChangeGarment}>
-              换一件衣服
+            <button type="button" className="btn btn-secondary" onClick={handleChangeGarment}>
+              <IconHanger />
+              <span>再换一件</span>
             </button>
             <button type="button" className="btn btn-primary" onClick={handleRestart}>
-              重新拍照
+              <IconCamera />
+              <span>重新拍照</span>
             </button>
           </>
         )}
       </footer>
+
+      {/* —— 门店设置密码验证弹窗（内置屏幕数字小键盘，无需物理键盘） —— */}
+      {settingsAuthOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="门店设置密码验证"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsAuthOpen(false)
+          }}
+        >
+          <div className="modal-card pin-modal">
+            <div className="modal-head">
+              <div>
+                <h3 className="modal-title">请输入管理密码</h3>
+                <p className="modal-subtitle">门店设备设置仅供店员使用</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsAuthOpen(false)}
+                aria-label="关闭验证弹窗"
+              >
+                <IconClose />
+              </button>
+            </div>
+
+            <div className="pin-display" aria-live="polite">
+              {settingsPinInput ? (
+                <span className="pin-digits">{settingsPinInput}</span>
+              ) : (
+                <span className="pin-placeholder">请点选下方数字输入密码</span>
+              )}
+            </div>
+
+            {settingsPinError && <div className="error-note">{settingsPinError}</div>}
+
+            <div className="numpad-grid" role="group" aria-label="数字键盘">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                <button
+                  type="button"
+                  key={d}
+                  className="numpad-key"
+                  onClick={() => handleNumpadDigit(d)}
+                >
+                  {d}
+                </button>
+              ))}
+              <button type="button" className="numpad-key action" onClick={handleNumpadClear}>
+                清空
+              </button>
+              <button
+                type="button"
+                className="numpad-key"
+                onClick={() => handleNumpadDigit('0')}
+              >
+                0
+              </button>
+              <button type="button" className="numpad-key action" onClick={handleNumpadBackspace}>
+                退格
+              </button>
+            </div>
+
+            <div className="modal-actions pin-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSettingsAuthOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!settingsPinInput}
+                onClick={handleVerifySettingsPin}
+              >
+                确定
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* —— 门店设置弹窗（仅供店员调试，不干扰普通顾客界面） —— */}
+      {settingsOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="门店设置"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false)
+          }}
+        >
+          <div className="modal-card settings-modal">
+            <div className="modal-head">
+              <div>
+                <h3 className="modal-title">门店设备设置</h3>
+                <p className="modal-subtitle">摄像头、竖屏方向、试衣引擎与商户后台</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="关闭设置"
+              >
+                <IconClose />
+              </button>
+            </div>
+
+            {cameras.length > 1 && (
+              <label className="modal-field">
+                <span>摄像头设备</span>
+                <select value={activeDeviceId} onChange={(e) => handleSwitch(e.target.value)}>
+                  {cameras.map((c) => (
+                    <option key={c.deviceId} value={c.deviceId}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <div className="modal-field">
+              <span>物理摄像头画面旋转</span>
+              <div className="pill-row">
+                {ROTATION_OPTIONS.map((deg) => (
+                  <button
+                    type="button"
+                    key={deg}
+                    className={`soft-pill${rotation === deg ? ' active' : ''}`}
+                    onClick={() => handleRotationChange(deg)}
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="modal-field">
+              <span>试衣生成引擎</span>
+              <div className="engine-list">
+                {ENGINE_OPTIONS.map((opt) => {
+                  const isActive = selectedEngine === opt.value
+                  const unconfigured = opt.value === 'dashscope' && !dashscopeAvailable
+                  return (
+                    <button
+                      type="button"
+                      key={opt.value}
+                      className={`engine-option${isActive ? ' active' : ''}`}
+                      onClick={() => setSelectedEngine(opt.value)}
+                    >
+                      <div className="engine-option-top">
+                        <strong>{opt.label}</strong>
+                        <div className="engine-tags">
+                          {isActive && <span className="status-tag current">当前选择</span>}
+                          {unconfigured ? (
+                            <span className="status-tag warn">未配置 Key</span>
+                          ) : (
+                            <span className="status-tag ok">已就绪</span>
+                          )}
+                        </div>
+                      </div>
+                      <small>{opt.desc}</small>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="modal-field">
+              <span>商品与大屏管理</span>
+              <div className="settings-actions-col">
+                <a
+                  href="/merchant"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-primary btn-sm full-width merchant-link"
+                >
+                  打开商户商品管理后台 ↗
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm full-width"
+                  onClick={toggleFullscreen}
+                >
+                  {isFullscreen ? '退出全屏显示' : '进入全屏试衣镜模式'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

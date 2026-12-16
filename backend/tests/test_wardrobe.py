@@ -50,16 +50,30 @@ class TestWardrobeApi(unittest.TestCase):
             self.assertEqual(res_empty.status_code, 200)
             self.assertEqual(res_empty.json()["items"], [])
 
-            # 2. 上传保存（透明 PNG 自动铺白底并去掉 .png 扩展名）
+            # 2. 商户端上传保存（含自定义标签与价格折扣字段）
             res_add = client.post(
                 "/garments",
                 files={"image": ("my_jacket.png", png_bytes, "image/png")},
-                data={"name": "my_jacket.png", "mask_type": "upper"},
+                data={
+                    "name": "my_jacket.png",
+                    "mask_type": "upper",
+                    "tags": '["新品", "店长推荐", "纯棉"]',
+                    "original_price": "599",
+                    "sale_price": "479",
+                    "discount_label": "8折",
+                    "discount_period": "12.16 - 12.31",
+                },
             )
             self.assertEqual(res_add.status_code, 200)
+            v1 = res_add.json()["version"]
             item = res_add.json()["item"]
             self.assertEqual(item["name"], "my_jacket")
             self.assertEqual(item["mask_type"], "upper")
+            self.assertEqual(item["tags"], ["新品", "店长推荐", "纯棉"])
+            self.assertEqual(item["original_price"], 599.0)
+            self.assertEqual(item["sale_price"], 479.0)
+            self.assertEqual(item["discount_label"], "8折")
+            self.assertEqual(item["discount_period"], "12.16 - 12.31")
             self.assertTrue(item["image"].startswith("/garments/files/"))
 
             # 3. 通过静态文件接口读取图片，确认铺白底成功
@@ -77,15 +91,29 @@ class TestWardrobeApi(unittest.TestCase):
             self.assertEqual(len(reloaded.list_items()), 1)
             self.assertEqual(reloaded.list_items()[0]["id"], item["id"])
 
-            # 5. 修改名称与部位分类
+            # 5. 修改名称、部位分类、自定义标签及价格折扣（验证版本号递增与价格可清空）
             res_upd = client.patch(
                 f"/garments/{item['id']}",
-                json={"name": "薄荷蓝运动外套", "mask_type": "overall"},
+                json={
+                    "name": "薄荷蓝运动外套",
+                    "mask_type": "overall",
+                    "tags": ["热销", "限时折扣"],
+                    "original_price": 699,
+                    "sale_price": None,
+                    "discount_label": "立减¥100",
+                    "discount_period": "本周末限定",
+                },
             )
             self.assertEqual(res_upd.status_code, 200)
+            self.assertGreater(res_upd.json()["version"], v1)
             updated = res_upd.json()["item"]
             self.assertEqual(updated["name"], "薄荷蓝运动外套")
             self.assertEqual(updated["mask_type"], "overall")
+            self.assertEqual(updated["tags"], ["热销", "限时折扣"])
+            self.assertEqual(updated["original_price"], 699.0)
+            self.assertIsNone(updated["sale_price"])
+            self.assertEqual(updated["discount_label"], "立减¥100")
+            self.assertEqual(updated["discount_period"], "本周末限定")
 
             # 6. 非法路径穿越应返回 404
             res_bad = client.get("/garments/files/..%5Cindex.json")

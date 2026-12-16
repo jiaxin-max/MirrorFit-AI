@@ -1,46 +1,60 @@
 # MirrorFit AI
 
-AI 智能试衣镜（虚拟试衣）本地原型应用。
+面向商场竖屏大屏场景设计的 AI 智能试衣镜应用，包含**顾客试衣镜客户端（`/`）**与**商户商品管理后台（`/merchant`）**。
 
 ## 简介
 
-浏览器摄像头实时镜像预览 & 拍照 → 选择或上传服装图片 → 后端通过 SCHP 人体解析生成服装掩码 + CatVTON 虚拟试衣模型生成换装结果 → 大屏展示试穿效果。
+顾客站在竖屏智能试衣镜前拍照 → 从门店商品目录中点选心仪款式（自动匹配上装 / 下装 / 全身/套装/连衣裙）→ 后端通过云端阿里云百炼或本地 CatVTON 模型生成换装效果 → 镜面流畅展示试穿结果与原图对比。
 
-第一版聚焦「拍照后单张生成」的完整闭环，不做实时视频逐帧换装。
+门店店员可通过独立的商户后台实时上架、编辑、下架服饰，并配置标签与促销价格，顾客端页面自动同步更新。
 
 ## 功能特性
 
-- **实时镜像镜面预览**：基于浏览器 `getUserMedia` + Canvas 实时镜像展示，支持多摄像头切换、物理竖装摄像头画面旋转（`0° / 90° / 180° / 270°` 并记忆设置）、立即拍照与 3 秒倒计时拍照。
-- **双引擎自由切换**：
-  - **阿里云百炼 AI 试衣（云端，推荐）**：调用通义千问图像编辑模型 `qwen-image-3.0`（支持切换 `qwen-image-3.0-pro`），人物图与去白边服装图直传生成，颜色、长短袖版型、男女体型与室内光影还原度高，国内直连无需代理。
-  - **CatVTON（本地 8 GB GPU 离线）**：基于 `SCHP-ATR + SCHP-LIP` 双模型联合掩码 + CatVTON（`bf16` + TF32）+ 羽化原图回贴，支持竖屏补边不裁切与服装图去白边。
-- **本地持久化电子衣柜**：上传的服装会自动保存到 `data/garments/`（已被 `.gitignore` 排除），刷新页面或重启服务不丢失；支持重命名、设置默认试衣部位（选中服装时自动联动）、按部位筛选与删除。
-- **多部位虚拟试衣**：支持选择试衣部位（上装 `upper` / 下装 `lower` / 全身 `overall`），内置示例服装并支持管理个人衣柜。
-- **大屏友好结果展示**：支持试穿结果与原图 1:1 对比、一键下载 PNG 结果、换衣重试以及超时/手动取消生成。
+### 顾客试衣镜端（`/`）
+- **浅色轻奢竖屏大屏界面**：针对商场竖屏一体机（`1080×1920` / `720×1280`）设计，无技术术语干扰，聚焦「镜前拍照 → 挑选款式 → 试穿效果」三步闭环。
+- **实时镜像镜面预览**：基于 `getUserMedia` + Canvas 逐帧绘制，支持多摄像头切换、物理竖装摄像头画面旋转（`0° / 90° / 180° / 270°` 并记忆设置）、立即拍照与 3 秒倒计时快门动效。
+- **智能匹配试穿部位**：顾客端仅浏览与试穿门店商品（取消顾客端上传/编辑/删除），点击款式后自动匹配对应部位（`上装` / `下装` / `全身/套装/连衣裙`），展示新品、热销、店长推荐、折扣标签以及原价/折后价与活动时间。
+- **流畅结果展示与合规提示**：点击「对比原图」动态平滑展开拍摄原图进行并排对比，支持一键保存 PNG、换衣重试与取消生成；结果图上方标注「部分场景下模型推理可能失误，模型准确率0.857」，下方标注「内容由AI生成，请注意甄别」。
+- **门店设备设置密码锁（触控数字键盘）**：右上角「门店设备设置」采用页面内置触控数字键盘验证（适配无物理键盘的大屏设备，默认密码 `1`），防止顾客误触；设置内提供摄像头切换、旋转角度、双引擎切换（带「当前选择」文字标记）、全屏模式与商户后台入口。
+
+### 商户商品管理后台（`/merchant`）
+- **商品全生命周期管理**：支持上传服装图片（自动纠正 EXIF 旋转、透明 PNG 铺白底）、设置商品名称与品类（`上装` / `下装` / `全身/套装/连衣裙`）、按品类或关键词检索、在线编辑与删除。
+- **自定义营销标签与定价体系**：支持预设与自定义标签（如 `新品`、`热销`、`店长推荐`、`折扣` 等），以及原价、快捷折扣换算、折后价、自定义折扣标签与折扣活动时间。
+- **自动同步至客户端**：商户端增删改数据持久化存储于本地 `data/garments/`，通过 `BroadcastChannel`、窗口聚焦刷新与 5 秒版本号轮询实时同步到所有打开的顾客端试衣镜页面。
+
+### 双试衣引擎
+- **阿里云百炼 AI 试衣（云端，推荐）**：调用通义千问图像编辑模型 `qwen-image-3.0`（支持切换 `qwen-image-3.0-pro`），人物图与去白边服装图直传生成，强化防原衣印花/文字透传提示词，支持国内直连。
+- **CatVTON（本地 8 GB GPU 离线）**：基于 `SCHP-ATR + SCHP-LIP` 双模型联合掩码 + CatVTON（`bf16` + TF32）+ 羽化原图回贴，支持竖屏左右补边不裁切与服装图自动去白边。
 
 ## 技术栈
 
-- **前端**：React 19 + Vite + TypeScript
+- **前端**：React 19 + Vite 8 + TypeScript + Oxlint
 - **后端**：Python 3.12 + FastAPI + Uvicorn
-- **AI 推理**：PyTorch + Diffusers + Transformers + OpenCV + SCHP + CatVTON（`stable-diffusion-inpainting` + `mix-48k-1024`）
+- **AI 推理**：阿里云百炼 `qwen-image-3.0` / 本地 PyTorch + Diffusers + Transformers + OpenCV + SCHP + CatVTON（`stable-diffusion-inpainting` + `mix-48k-1024`）
 
 ## 目录结构
 
 ```text
-frontend/           # React 前端应用
+frontend/
+  public/           # 静态图标资源
+  src/
+    App.tsx         # 顾客试衣镜客户端（/）
+    MerchantApp.tsx # 商户商品管理后台（/merchant）
+    RootRouter.tsx  # 前端路由分发
+    garmentTypes.ts # 共享商品类型、标签与同步工具
 backend/
-  app/              # FastAPI 服务与 VtonEngine / CatVTON / SCHP 推理模块
-  scripts/          # 权重下载与推理冒烟脚本
-  tests/            # 后端接口与掩码单元测试
+  app/              # FastAPI 服务、本地商品库与双引擎推理模块
+  scripts/          # 模型权重下载脚本
+  tests/            # 后端接口、商品库与掩码单元测试
 models/             # 本地模型权重（不提交到 Git）
-data/               # 测试输入 / 生成结果（不提交到 Git）
-docs/               # 项目文档与改进记录
+data/garments/      # 商户上传商品图片与索引（不提交到 Git）
+docs/               # 项目改进记录
 ```
 
 ## 环境要求
 
 - Windows 11
-- NVIDIA GPU（已验证 RTX 5060 Laptop 8 GB 显存）
+- NVIDIA GPU（本地 CatVTON 引擎已验证 RTX 5060 Laptop 8 GB 显存；仅使用云端百炼引擎可不依赖独立 GPU）
 - Python 3.12、Node.js、npm、Git
 
 ## 快速开始
@@ -57,7 +71,7 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install -r backend\requirements.txt
 ```
 
-如需下载模型权重，可运行：
+如需下载本地 CatVTON 模型权重，可运行：
 
 ```powershell
 .\.venv\Scripts\python.exe backend\scripts\download_weights.py
@@ -75,7 +89,7 @@ DASHSCOPE_API_KEY=你的_DashScope_API_Key
 DASHSCOPE_MODEL=qwen-image-3.0
 ```
 
-保存后后端会自动读取，无需重启服务；前端选衣页即可直接切换到 **阿里云百炼**。
+保存后后端会自动读取，无需重启服务。
 
 ### 3. 启动后端服务
 
@@ -83,9 +97,10 @@ DASHSCOPE_MODEL=qwen-image-3.0
 .\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
-- 健康检查：`GET http://localhost:8000/health`（返回服务状态、本地模型加载状态与各引擎可用性）
-- 本地衣柜：`GET/POST /garments`、`PATCH/DELETE /garments/{id}`、`GET /garments/files/{filename}`
-- 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`、`engine`，其中 `engine` 支持 `dashscope` / `catvton`）
+主要接口：
+- 健康检查：`GET http://localhost:8000/health`
+- 商品目录管理：`GET/POST /garments`、`PATCH/DELETE /garments/{id}`、`GET /garments/files/{filename}`
+- 虚拟试衣：`POST http://localhost:8000/tryon`（表单字段：`person_image`、`garment_image`、`mask_type`、`engine`）
 
 ### 4. 启动前端界面
 
@@ -94,6 +109,9 @@ cd frontend
 npm install
 npm run dev
 ```
+
+- 顾客试衣镜端：`http://localhost:5173/`（门店设置默认密码：`1`）
+- 商户商品管理后台：`http://localhost:5173/merchant`
 
 如需指定后端地址，可在 `frontend/.env` 中配置 `VITE_API_BASE=http://localhost:8000`。
 

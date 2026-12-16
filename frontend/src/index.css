@@ -1,3 +1,32 @@
+:root {
+  --font-display: 'Cormorant Garamond', Georgia, 'Songti SC', serif;
+  --font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+
+  --bg-canvas: #f6f2eb;
+  --bg-canvas-end: #ece5da;
+  --surface: #ffffff;
+  --surface-soft: #f7f4ee;
+  --surface-hover: #f0ebe2;
+  --surface-glass: rgba(255, 255, 255, 0.84);
+
+  --ink: #191816;
+  --ink-soft: #5c564e;
+  --ink-muted: #938b80;
+
+  --accent: #b38856;
+  --accent-deep: #966e40;
+  --accent-soft: rgba(179, 136, 86, 0.14);
+
+  --border: rgba(25, 24, 22, 0.09);
+  --border-strong: rgba(25, 24, 22, 0.18);
+  --danger: #c44343;
+  --danger-soft: rgba(196, 67, 67, 0.1);
+
+  --shadow-sm: 0 4px 14px rgba(25, 24, 22, 0.05);
+  --shadow-md: 0 12px 32px rgba(25, 24, 22, 0.08);
+  --shadow-lg: 0 22px 54px rgba(25, 24, 22, 0.12);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -11,8 +40,36 @@ body,
 }
 
 body {
-  font-family: system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
-  background: #0b0d12;
-  color: #e8eaf0;
+  font-family: var(--font-sans);
+  background: var(--bg-canvas);
+  color: var(--ink);
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+}
+
+.tone-promo {
+  background: rgba(208, 72, 62, 0.12);
+  color: #b4362d;
+}
+
+.tone-featured {
+  background: rgba(179, 136, 86, 0.16);
+  color: #8f6533;
+}
+
+.tone-accent {
+  background: rgba(25, 24, 22, 0.09);
+  color: #191816;
+}
+
+.tone-neutral {
+  background: var(--surface-hover);
+  color: var(--ink-soft);
 }
