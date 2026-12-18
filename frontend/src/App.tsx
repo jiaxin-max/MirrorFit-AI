@@ -11,12 +11,27 @@ import {
   type Garment,
   type GarmentFilter,
 } from './garmentTypes'
+import {
+  applyCameraHardwareTuning,
+  captureBurstDenoisedDataUrl,
+  captureSingleFrameDataUrl,
+  drawRotatedMirror,
+  type CameraRotation,
+} from './cameraEnhance'
+import {
+  HandContourSmoother,
+  detectHandsOnCanvas,
+  drawHandContours,
+  getHandLandmarker,
+} from './gestureCapture'
+import { LiveMirrorDenoiser } from './liveDenoiser'
 import './App.css'
 
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
+type CaptureMode = 'gesture' | 'countdown'
+type GestureStatus = 'loading' | 'ready' | 'holding' | 'error'
 type TryOnEngine = 'dashscope' | 'dashscope_pro' | 'catvton'
-type CameraRotation = 0 | 90 | 180 | 270
 
 interface CameraDevice {
   deviceId: string
@@ -26,6 +41,18 @@ interface CameraDevice {
 const ROTATION_OPTIONS: CameraRotation[] = [0, 90, 180, 270]
 const ROTATION_STORAGE_KEY = 'mirrorfit.cameraRotation'
 const ENGINE_STORAGE_KEY = 'mirrorfit.tryonEngine'
+const ENHANCE_STORAGE_KEY = 'mirrorfit.cameraEnhance'
+
+function loadSavedEnhance(): boolean {
+  try {
+    const raw = window.localStorage.getItem(ENHANCE_STORAGE_KEY)
+    if (raw === '0' || raw === 'false') return false
+    if (raw === '1' || raw === 'true') return true
+  } catch {
+    // 忽略存储读取异常
+  }
+  return true
+}
 
 function loadSavedRotation(): CameraRotation {
   try {
@@ -79,6 +106,10 @@ const GENERATING_TIPS = [
 const TRYON_TIMEOUT_MS = 150_000
 const SYNC_POLL_MS = 5000
 const STAFF_SETTINGS_PIN = '1'
+const GESTURE_HOLD_MS = 800
+const GESTURE_MISS_GRACE_MS = 180
+const GESTURE_DETECT_INTERVAL_MS = 65
+const GESTURE_RING_CIRCUMFERENCE = 2 * Math.PI * 30
 
 function dataUrlToBlob(dataUrl: string): Blob {
   const [header, data] = dataUrl.split(',')
@@ -113,31 +144,23 @@ function cameraErrorMessage(err: unknown): string {
   return '摄像头暂时无法启动，请稍后重试。'
 }
 
-function drawRotatedMirror(
-  ctx: CanvasRenderingContext2D,
-  video: HTMLVideoElement,
-  canvasWidth: number,
-  canvasHeight: number,
-  rotation: CameraRotation,
-) {
-  ctx.save()
-  ctx.clearRect(0, 0, canvasWidth, canvasHeight)
-  ctx.translate(canvasWidth / 2, canvasHeight / 2)
-  ctx.scale(-1, 1)
-  ctx.rotate((rotation * Math.PI) / 180)
-  const isVertical = rotation === 90 || rotation === 270
-  const drawW = isVertical ? canvasHeight : canvasWidth
-  const drawH = isVertical ? canvasWidth : canvasHeight
-  ctx.drawImage(video, -drawW / 2, -drawH / 2, drawW, drawH)
-  ctx.restore()
-}
-
 /* —— 精致线性 SVG 图标 —— */
 function IconCamera() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
       <circle cx="12" cy="13" r="4" />
+    </svg>
+  )
+}
+
+function IconVictory() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.5 11.5L7.6 4.4a1.4 1.4 0 0 1 2.7-.7l1.9 6.5" />
+      <path d="M12.2 10.2l1.8-6.5a1.4 1.4 0 0 1 2.7.7l-1.9 7.1" />
+      <path d="M14.8 11.5c1.1 0 2 .9 2 2v1.2c0 3.5-2.3 6.3-5.8 6.3-2.9 0-5.2-1.8-5.8-4.7l-.5-2.7a1.5 1.5 0 0 1 2.8-.9l.9 1.7" />
+      <path d="M14.5 13.8h-2.3" />
     </svg>
   )
 }
@@ -249,6 +272,7 @@ function App() {
   const stageRef = useRef<HTMLElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const previewCanvasRef = useRef<HTMLCanvasElement>(null)
+  const gestureOverlayRef = useRef<HTMLCanvasElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const wardrobeVersionRef = useRef<number | null>(null)
@@ -259,8 +283,22 @@ function App() {
   const [activeDeviceId, setActiveDeviceId] = useState('')
   const [cameraError, setCameraError] = useState('')
   const [rotation, setRotation] = useState<CameraRotation>(loadSavedRotation)
+  const [enhanceEnabled, setEnhanceEnabled] = useState<boolean>(loadSavedEnhance)
+  const [capturing, setCapturing] = useState(false)
+  const [enhancingPhoto, setEnhancingPhoto] = useState(false)
+  const [captureMode, setCaptureMode] = useState<CaptureMode>('gesture')
+  const [gestureStatus, setGestureStatus] = useState<GestureStatus>('loading')
+  const [gestureError, setGestureError] = useState('')
+  const [gestureProgress, setGestureProgress] = useState(0)
+  const [gestureHandCount, setGestureHandCount] = useState(0)
+  const [gestureRetrySeq, setGestureRetrySeq] = useState(0)
   const [videoSize, setVideoSize] = useState({ width: 1920, height: 1080 })
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
+  const capturingRef = useRef(false)
+  const captureSeqRef = useRef(0)
+  const enhanceAbortRef = useRef<AbortController | null>(null)
+  const rotationRef = useRef<CameraRotation>(rotation)
+  const enhanceEnabledRef = useRef<boolean>(enhanceEnabled)
 
   const [countdown, setCountdown] = useState<number | null>(null)
   const [shutterFlash, setShutterFlash] = useState(false)
@@ -459,10 +497,12 @@ function App() {
             ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
             width: { ideal: 1920 },
             height: { ideal: 1080 },
+            frameRate: { ideal: 30 },
           },
           audio: false,
         })
         streamRef.current = stream
+        void applyCameraHardwareTuning(stream)
         setCameraState('live')
       } catch (err) {
         setCameraState('error')
@@ -478,7 +518,11 @@ function App() {
     async function init() {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
+          video: {
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30 },
+          },
           audio: false,
         })
         if (cancelled) {
@@ -486,6 +530,7 @@ function App() {
           return
         }
         streamRef.current = stream
+        void applyCameraHardwareTuning(stream)
         setCameraState('live')
 
         const devices = await navigator.mediaDevices.enumerateDevices()
@@ -510,6 +555,7 @@ function App() {
     return () => {
       cancelled = true
       abortRef.current?.abort()
+      enhanceAbortRef.current?.abort()
       stopStream()
     }
   }, [stopStream])
@@ -533,6 +579,7 @@ function App() {
   }, [])
 
   const handleRotationChange = (next: CameraRotation) => {
+    rotationRef.current = next
     setRotation(next)
     try {
       window.localStorage.setItem(ROTATION_STORAGE_KEY, String(next))
@@ -541,9 +588,24 @@ function App() {
     }
   }
 
+  const handleToggleEnhance = () => {
+    setEnhanceEnabled((prev) => {
+      const next = !prev
+      enhanceEnabledRef.current = next
+      try {
+        window.localStorage.setItem(ENHANCE_STORAGE_KEY, next ? '1' : '0')
+      } catch {
+        // 忽略存储写入异常
+      }
+      return next
+    })
+  }
+
   useEffect(() => {
     if (stage !== 'live' || cameraState !== 'live') return
     let rafId = 0
+    let denoiser: LiveMirrorDenoiser | null = null
+    let webglTried = false
 
     const renderFrame = () => {
       const video = videoRef.current
@@ -553,43 +615,114 @@ function App() {
         const vh = video.videoHeight
         setVideoSize((prev) => (prev.width === vw && prev.height === vh ? prev : { width: vw, height: vh }))
 
-        const vertical = rotation === 90 || rotation === 270
+        const currRotation = rotationRef.current
+        const currEnhance = enhanceEnabledRef.current
+        const vertical = currRotation === 90 || currRotation === 270
         const targetW = vertical ? vh : vw
         const targetH = vertical ? vw : vh
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW
           canvas.height = targetH
         }
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          drawRotatedMirror(ctx, video, targetW, targetH, rotation)
+
+        if (!webglTried) {
+          webglTried = true
+          denoiser = LiveMirrorDenoiser.create(canvas)
+        }
+
+        if (denoiser) {
+          denoiser.render(video, targetW, targetH, currRotation, currEnhance)
+        } else {
+          const ctx = canvas.getContext('2d')
+          if (ctx) {
+            drawRotatedMirror(ctx, video, targetW, targetH, currRotation)
+          }
         }
       }
       rafId = window.requestAnimationFrame(renderFrame)
     }
 
     rafId = window.requestAnimationFrame(renderFrame)
-    return () => window.cancelAnimationFrame(rafId)
-  }, [stage, cameraState, rotation])
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      denoiser?.dispose()
+      denoiser = null
+    }
+  }, [stage, cameraState])
 
   const captureFrame = useCallback(() => {
     const video = videoRef.current
-    if (!video || !video.videoWidth || !video.videoHeight) return
-    const isVertical = rotation === 90 || rotation === 270
-    const canvas = document.createElement('canvas')
-    canvas.width = isVertical ? video.videoHeight : video.videoWidth
-    canvas.height = isVertical ? video.videoWidth : video.videoHeight
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    drawRotatedMirror(ctx, video, canvas.width, canvas.height, rotation)
-    const capturedUrl = canvas.toDataURL('image/jpeg', 0.92)
-    setShutterFlash(true)
-    window.setTimeout(() => {
-      setShutterFlash(false)
-      setPhoto(capturedUrl)
-      setStage('captured')
-    }, 180)
-  }, [rotation])
+    if (!video || !video.videoWidth || !video.videoHeight || capturingRef.current) return
+
+    capturingRef.current = true
+    setCapturing(true)
+    const seq = ++captureSeqRef.current
+    enhanceAbortRef.current?.abort()
+
+    const finishCapture = async () => {
+      try {
+        let capturedUrl: string | null = null
+        if (enhanceEnabled) {
+          const burst = await captureBurstDenoisedDataUrl(video, rotation)
+          capturedUrl = burst?.dataUrl ?? null
+        } else {
+          capturedUrl = captureSingleFrameDataUrl(video, rotation)
+        }
+        if (!capturedUrl || seq !== captureSeqRef.current) return
+
+        setShutterFlash(true)
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 160)
+        })
+        if (seq !== captureSeqRef.current) {
+          setShutterFlash(false)
+          return
+        }
+
+        setShutterFlash(false)
+        setPhoto(capturedUrl)
+        setStage('captured')
+
+        if (!enhanceEnabled) return
+
+        // 拍照后无缝调用后端 OpenCV 计算摄影精修（耗时约 50~100ms，失败时静默保留多帧降噪原图）
+        const controller = new AbortController()
+        enhanceAbortRef.current = controller
+        const timeoutId = window.setTimeout(() => controller.abort(), 8000)
+        setEnhancingPhoto(true)
+        try {
+          const form = new FormData()
+          form.append('image', dataUrlToBlob(capturedUrl), 'capture.jpg')
+          const res = await fetch(`${API_BASE}/enhance`, {
+            method: 'POST',
+            body: form,
+            signal: controller.signal,
+          })
+          if (res.ok && seq === captureSeqRef.current) {
+            const data = (await res.json()) as { enhanced_image?: string }
+            if (data.enhanced_image && seq === captureSeqRef.current) {
+              setPhoto(data.enhanced_image)
+            }
+          }
+        } catch {
+          // 后端未开启或超时则静默保留前端多帧降噪版本，绝不阻断顾客流程
+        } finally {
+          window.clearTimeout(timeoutId)
+          if (enhanceAbortRef.current === controller) {
+            enhanceAbortRef.current = null
+          }
+          if (seq === captureSeqRef.current) {
+            setEnhancingPhoto(false)
+          }
+        }
+      } finally {
+        capturingRef.current = false
+        setCapturing(false)
+      }
+    }
+
+    void finishCapture()
+  }, [rotation, enhanceEnabled])
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement))
@@ -610,6 +743,7 @@ function App() {
     const timer = window.setTimeout(() => {
       if (countdown <= 1) {
         setCountdown(null)
+        setCaptureMode('gesture')
         captureFrame()
       } else {
         setCountdown(countdown - 1)
@@ -617,6 +751,147 @@ function App() {
     }, 1000)
     return () => window.clearTimeout(timer)
   }, [countdown, captureFrame])
+
+  const anyModalOpen = agreementOpen || settingsAuthOpen || settingsOpen
+
+  useEffect(() => {
+    if (captureMode !== 'gesture' || stage !== 'live' || cameraState !== 'live' || anyModalOpen) {
+      return
+    }
+
+    let cancelled = false
+    let rafId = 0
+    let lastDetectAt = 0
+    let holdStartAt: number | null = null
+    let lastMissAt: number | null = null
+    let triggered = false
+    const smoother = new HandContourSmoother()
+    const sampleCanvas = document.createElement('canvas')
+    const sampleCtx = sampleCanvas.getContext('2d')
+
+    const clearOverlay = () => {
+      const overlay = gestureOverlayRef.current
+      if (!overlay) return
+      const ctx = overlay.getContext('2d')
+      if (ctx) {
+        ctx.clearRect(0, 0, overlay.width, overlay.height)
+      }
+    }
+
+    getHandLandmarker()
+      .then((landmarker) => {
+        if (cancelled) return
+        setGestureStatus('ready')
+        setGestureError('')
+        setGestureProgress(0)
+        setGestureHandCount(0)
+
+        const tick = (now: number) => {
+          if (cancelled || triggered) return
+          rafId = window.requestAnimationFrame(tick)
+
+          if (now - lastDetectAt < GESTURE_DETECT_INTERVAL_MS) return
+          const video = videoRef.current
+          const overlay = gestureOverlayRef.current
+          if (
+            !video ||
+            !overlay ||
+            !sampleCtx ||
+            video.readyState < 2 ||
+            !video.videoWidth ||
+            !video.videoHeight ||
+            capturingRef.current
+          ) {
+            return
+          }
+          lastDetectAt = now
+
+          const currRot = rotationRef.current
+          const vertical = currRot === 90 || currRot === 270
+          const srcW = vertical ? video.videoHeight : video.videoWidth
+          const srcH = vertical ? video.videoWidth : video.videoHeight
+
+          // 缩放到轻量小画布供手部检测（~360px 长边），不拖慢 60fps 实时镜面降噪
+          const maxSide = 360
+          const scale = maxSide / Math.max(srcW, srcH)
+          const sw = Math.max(64, Math.round(srcW * scale))
+          const sh = Math.max(64, Math.round(srcH * scale))
+          if (sampleCanvas.width !== sw || sampleCanvas.height !== sh) {
+            sampleCanvas.width = sw
+            sampleCanvas.height = sh
+          }
+          drawRotatedMirror(sampleCtx, video, sw, sh, currRot)
+
+          // 同步叠层 Canvas 分辨率并实时绘制柔光手部轮廓
+          const dpr = Math.min(window.devicePixelRatio || 1, 2)
+          const ow = Math.max(1, Math.round(overlay.clientWidth * dpr))
+          const oh = Math.max(1, Math.round(overlay.clientHeight * dpr))
+          if (overlay.width !== ow || overlay.height !== oh) {
+            overlay.width = ow
+            overlay.height = oh
+          }
+          const octx = overlay.getContext('2d')
+
+          let smoothedHands: ReturnType<HandContourSmoother['smooth']> = []
+          try {
+            const rawHands = detectHandsOnCanvas(landmarker, sampleCanvas)
+            smoothedHands = smoother.smooth(rawHands)
+          } catch {
+            return
+          }
+
+          if (octx) {
+            drawHandContours(octx, ow, oh, smoothedHands)
+          }
+          setGestureHandCount(smoothedHands.length)
+
+          const hasVictory = smoothedHands.some((h) => h.isVictory)
+          if (hasVictory) {
+            lastMissAt = null
+            if (holdStartAt === null) {
+              holdStartAt = now
+            }
+            const progress = Math.min(1, (now - holdStartAt) / GESTURE_HOLD_MS)
+            setGestureStatus('holding')
+            setGestureProgress(progress)
+
+            if (progress >= 1) {
+              triggered = true
+              clearOverlay()
+              setGestureStatus('ready')
+              setGestureProgress(0)
+              setGestureHandCount(0)
+              captureFrame()
+            }
+          } else if (holdStartAt !== null) {
+            if (lastMissAt === null) {
+              lastMissAt = now
+            } else if (now - lastMissAt > GESTURE_MISS_GRACE_MS) {
+              holdStartAt = null
+              lastMissAt = null
+              setGestureStatus('ready')
+              setGestureProgress(0)
+            }
+          }
+        }
+
+        rafId = window.requestAnimationFrame(tick)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setGestureStatus('error')
+        setGestureError(
+          err instanceof Error ? `手势识别初始化失败：${err.message}` : '手势识别初始化失败，请重试。',
+        )
+      })
+
+    return () => {
+      cancelled = true
+      window.cancelAnimationFrame(rafId)
+      smoother.reset()
+      clearOverlay()
+    }
+  }, [captureMode, stage, cameraState, anyModalOpen, gestureRetrySeq, captureFrame])
 
   useEffect(() => {
     if (stage !== 'generating') return
@@ -641,6 +916,9 @@ function App() {
         setAgreementOpen(false)
         setSettingsAuthOpen(false)
         setSettingsOpen(false)
+        setCountdown(null)
+        setCaptureMode('gesture')
+        setGestureProgress(0)
       } else if (
         e.code === 'Space' &&
         stage === 'live' &&
@@ -694,24 +972,40 @@ function App() {
 
   const handleSwitch = (deviceId: string) => {
     setCountdown(null)
+    setCaptureMode('gesture')
+    setGestureProgress(0)
+    setGestureHandCount(0)
     setActiveDeviceId(deviceId)
     void startCamera(deviceId)
   }
 
-  const handleCapture = () => {
+  const handleSwitchToGesture = () => {
     setCountdown(null)
-    captureFrame()
+    setCaptureMode('gesture')
+    setGestureProgress(0)
+    setGestureHandCount(0)
+    if (gestureStatus === 'error') {
+      setGestureError('')
+      setGestureStatus('loading')
+      setGestureRetrySeq((n) => n + 1)
+    }
   }
 
   const handleCountdownCapture = () => {
+    setCaptureMode('countdown')
+    setGestureProgress(0)
+    setGestureHandCount(0)
     setCountdown(3)
   }
 
-  const handleCancelCountdown = () => {
-    setCountdown(null)
-  }
-
   const handleRetake = () => {
+    captureSeqRef.current++
+    enhanceAbortRef.current?.abort()
+    setEnhancingPhoto(false)
+    setCountdown(null)
+    setCaptureMode('gesture')
+    setGestureProgress(0)
+    setGestureHandCount(0)
     setPhoto(null)
     setStage('live')
   }
@@ -817,6 +1111,12 @@ function App() {
   }
 
   const handleRestart = () => {
+    captureSeqRef.current++
+    enhanceAbortRef.current?.abort()
+    setEnhancingPhoto(false)
+    setCaptureMode('gesture')
+    setGestureProgress(0)
+    setGestureHandCount(0)
     abortRef.current?.abort('user')
     setCountdown(null)
     setPhoto(null)
@@ -925,7 +1225,16 @@ function App() {
                   className="mirror-frame"
                   style={boxW > 0 && boxH > 0 ? { width: `${boxW}px`, height: `${boxH}px` } : undefined}
                 >
-                  <canvas ref={previewCanvasRef} className="preview-canvas" />
+                  <canvas
+                    key="webgl-mirror-canvas"
+                    ref={previewCanvasRef}
+                    className="preview-canvas"
+                  />
+                  <canvas
+                    ref={gestureOverlayRef}
+                    className="gesture-overlay-canvas"
+                    aria-hidden="true"
+                  />
                   <div className="mirror-corners" aria-hidden="true">
                     <span className="corner tl" />
                     <span className="corner tr" />
@@ -933,8 +1242,17 @@ function App() {
                     <span className="corner br" />
                   </div>
                   <div className="mirror-floating-tip">
-                    <IconSparkles />
-                    <span>请站在镜前，轻松拍下今日造型</span>
+                    {captureMode === 'countdown' ? (
+                      <>
+                        <IconTimer />
+                        <span>倒计时拍照中 · 请保持微笑站稳</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconSparkles />
+                        <span>手势拍照已开启 · 实时追踪手部轮廓</span>
+                      </>
+                    )}
                   </div>
                   {showCropGuide && guideW > 0 && guideH > 0 && (
                     <div
@@ -943,6 +1261,63 @@ function App() {
                       style={{ width: `${guideW}px`, height: `${guideH}px` }}
                     >
                       <span className="guide-hint">建议站在框内</span>
+                    </div>
+                  )}
+                  {captureMode === 'gesture' && !capturing && !anyModalOpen && (
+                    <div
+                      className={`gesture-center-guide${gestureStatus === 'holding' ? ' holding' : ''}`}
+                      aria-live="polite"
+                    >
+                      {gestureStatus === 'loading' ? (
+                        <>
+                          <div className="luxury-loader gesture-loader" />
+                          <strong className="gesture-guide-title">正在开启手势识别…</strong>
+                          <p className="gesture-guide-desc">即将开始实时追踪手部轮廓</p>
+                        </>
+                      ) : gestureStatus === 'error' ? (
+                        <>
+                          <strong className="gesture-guide-title error">手势识别暂不可用</strong>
+                          <p className="gesture-guide-desc">{gestureError}</p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="gesture-ring-wrap">
+                            <svg className="gesture-ring-svg" viewBox="0 0 72 72" aria-hidden="true">
+                              <circle className="gesture-ring-track" cx="36" cy="36" r="30" />
+                              <circle
+                                className="gesture-ring-fill"
+                                cx="36"
+                                cy="36"
+                                r="30"
+                                strokeDasharray={GESTURE_RING_CIRCUMFERENCE}
+                                strokeDashoffset={
+                                  GESTURE_RING_CIRCUMFERENCE * (1 - gestureProgress)
+                                }
+                              />
+                            </svg>
+                            <span className="gesture-emoji" aria-hidden="true">
+                              ✌
+                            </span>
+                          </div>
+                          <strong className="gesture-guide-title">
+                            {gestureStatus === 'holding'
+                              ? '已识别 ✌ 手势，保持别动…'
+                              : '单手或双手比出「✌」自动拍照'}
+                          </strong>
+                          <p className="gesture-guide-desc">
+                            {gestureStatus === 'holding'
+                              ? '蓄力完成后自动为您定格清晰造型'
+                              : '面向镜头做出 耶 / 剪刀手，保持片刻即触发'}
+                          </p>
+                          <span className="gesture-guide-pill">
+                            {gestureStatus === 'holding'
+                              ? `正在蓄力 ${Math.round(gestureProgress * 100)}%`
+                              : gestureHandCount > 0
+                                ? `已捕捉 ${gestureHandCount} 只手部轮廓 · 请比出 ✌`
+                                : '请将手抬入镜头画面内'}
+                          </span>
+                        </>
+                      )}
                     </div>
                   )}
                   {countdown !== null && countdown > 0 && (
@@ -963,7 +1338,11 @@ function App() {
           <div className="captured-frame stage-enter" key="stage-captured">
             <img className="captured-img" src={photo} alt="已拍摄的照片" />
             <div className="mirror-floating-tip bottom">
-              <span>造型已定格，接下来挑选喜欢的款式吧</span>
+              <span>
+                {enhancingPhoto
+                  ? '正在优化画面光影与清晰度…'
+                  : '造型已定格，接下来挑选喜欢的款式吧'}
+              </span>
             </div>
           </div>
         )}
@@ -1202,23 +1581,40 @@ function App() {
       <footer className="controls">
         {stage === 'live' && cameraState === 'live' && (
           <>
-            {countdown !== null ? (
-              <button type="button" className="btn btn-secondary" onClick={handleCancelCountdown}>
-                <IconClose />
-                <span>取消倒计时</span>
-              </button>
-            ) : (
-              <>
-                <button type="button" className="btn btn-secondary" onClick={handleCapture}>
-                  <IconCamera />
-                  <span>立即拍照</span>
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleCountdownCapture}>
-                  <IconTimer />
-                  <span>3 秒倒计时拍</span>
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              className={`btn ${captureMode === 'gesture' ? 'btn-active-toggle' : 'btn-secondary'}`}
+              aria-pressed={captureMode === 'gesture'}
+              disabled={capturing}
+              onClick={handleSwitchToGesture}
+            >
+              <IconVictory />
+              <span>
+                {capturing
+                  ? '正在抓拍…'
+                  : captureMode === 'gesture'
+                    ? gestureStatus === 'error'
+                      ? '重试手势拍照'
+                      : '手势拍照（当前）'
+                    : '切回手势拍照'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`btn ${captureMode === 'countdown' ? 'btn-active-toggle' : 'btn-primary'}`}
+              aria-pressed={captureMode === 'countdown'}
+              disabled={capturing || captureMode === 'countdown'}
+              onClick={handleCountdownCapture}
+            >
+              <IconTimer />
+              <span>
+                {captureMode === 'countdown'
+                  ? countdown !== null
+                    ? `倒计时拍照中（${countdown}s）`
+                    : '正在抓拍…'
+                  : '3 秒倒计时拍'}
+              </span>
+            </button>
           </>
         )}
 
@@ -1520,6 +1916,23 @@ function App() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="modal-field">
+              <span>摄像头画质增强</span>
+              <button
+                type="button"
+                className={`engine-option${enhanceEnabled ? ' active' : ''}`}
+                onClick={handleToggleEnhance}
+              >
+                <div className="engine-option-top">
+                  <strong>智能画质降噪优化</strong>
+                  <span className={`status-tag ${enhanceEnabled ? 'ok' : 'off'}`}>
+                    {enhanceEnabled ? '已开启' : '已关闭'}
+                  </span>
+                </div>
+                <small>实时 GPU 时域+双边降噪 · 8 帧融合防抖抓拍 · 后端 NLM 强降噪与白平衡</small>
+              </button>
             </div>
 
             <div className="modal-field">

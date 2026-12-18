@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.dashscope_engine import DashScopeVtonEngine
+from app.image_enhance import enhance_portrait_photo
 from app.vton_engine import VALID_MASK_TYPES, VtonEngine
 from app.wardrobe import WardrobeStore
 
@@ -153,6 +154,29 @@ def get_garment_file(filename: str) -> FileResponse:
     if path is None:
         raise HTTPException(status_code=404, detail="服装图片不存在")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@app.post("/enhance")
+async def enhance_photo(image: UploadFile = File(...)) -> dict:
+    """摄像头拍照后画质增强：柔和白平衡 + 保边降噪 + 自适应亮度与轻度锐化。"""
+    raw = await image.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="待增强图片为空")
+
+    try:
+        pil_img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"图片解析失败：{exc}") from exc
+
+    try:
+        enhanced = await run_in_threadpool(enhance_portrait_photo, pil_img)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"画质增强失败：{exc}") from exc
+
+    buf = io.BytesIO()
+    enhanced.save(buf, format="JPEG", quality=93)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return {"enhanced_image": f"data:image/jpeg;base64,{b64}"}
 
 
 @app.post("/tryon")
