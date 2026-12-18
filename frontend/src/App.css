@@ -114,6 +114,44 @@
   color: var(--accent-deep);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.agreement-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+  flex-shrink: 0;
+}
+
+.agreement-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+  background: var(--surface-soft);
+  transform: translateY(-1px);
+}
+
+.agreement-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -1483,6 +1521,8 @@
 .modal-card {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 26px;
@@ -1631,6 +1671,43 @@
   margin-top: 4px;
 }
 
+/* —— 用户协议弹窗 —— */
+.agreement-modal {
+  max-width: 560px;
+}
+
+.agreement-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(56vh, 480px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.agreement-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agreement-section h4 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.agreement-section p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
 /* —— 屏幕内置数字小键盘（无需物理键盘） —— */
 .pin-modal {
   max-width: 390px;
@@ -1719,6 +1796,12 @@
 
   .stepper li {
     padding: 5px 10px 5px 6px;
+    font-size: 12.5px;
+  }
+
+  .agreement-trigger {
+    height: 38px;
+    padding: 0 11px;
     font-size: 12.5px;
   }
 
@@ -1875,6 +1958,13 @@
   .icon-btn {
     width: 48px;
     height: 48px;
+  }
+
+  .agreement-trigger {
+    height: 48px;
+    padding: 0 18px;
+    font-size: 16px;
+    gap: 8px;
   }
 
   .stage {

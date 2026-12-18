@@ -1,6 +1,6 @@
 """MirrorFit AI 后端服务。
 
-提供健康检查和虚拟试衣接口，支持阿里云百炼 AI 试衣与本地 CatVTON 双引擎切换。
+提供健康检查、商品目录管理和虚拟试衣接口，支持阿里云百炼 3.0 / 3.0 Pro 与本地 CatVTON 三引擎切换。
 """
 
 import base64
@@ -19,7 +19,7 @@ from app.dashscope_engine import DashScopeVtonEngine
 from app.vton_engine import VALID_MASK_TYPES, VtonEngine
 from app.wardrobe import WardrobeStore
 
-VALID_ENGINES = ("dashscope", "catvton")
+VALID_ENGINES = ("dashscope", "dashscope_pro", "catvton")
 
 engine = VtonEngine()
 dashscope_engine = DashScopeVtonEngine()
@@ -64,7 +64,12 @@ def health() -> dict:
             "dashscope": {
                 "available": dashscope_ready,
                 "model": dashscope_engine.model,
-                "label": "阿里云百炼 AI 试衣",
+                "label": "阿里云百炼 3.0",
+            },
+            "dashscope_pro": {
+                "available": dashscope_ready,
+                "model": dashscope_engine.pro_model,
+                "label": "阿里云百炼 3.0 Pro",
             },
             "catvton": {
                 "available": True,
@@ -183,7 +188,7 @@ async def tryon(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"图片解析失败：{exc}") from exc
 
-    if tryon_engine == "dashscope" and not dashscope_engine.is_configured:
+    if tryon_engine in ("dashscope", "dashscope_pro") and not dashscope_engine.is_configured:
         raise HTTPException(
             status_code=400,
             detail="阿里云百炼引擎尚未配置 DASHSCOPE_API_KEY，请在项目根目录 .env 文件中填入后重试。",
@@ -192,6 +197,10 @@ async def tryon(
     try:
         if tryon_engine == "dashscope":
             result = await run_in_threadpool(dashscope_engine.run, person, cloth, mask_type)
+        elif tryon_engine == "dashscope_pro":
+            result = await run_in_threadpool(
+                dashscope_engine.run, person, cloth, mask_type, dashscope_engine.pro_model
+            )
         else:
             result = await run_in_threadpool(engine.run, person, cloth, mask_type)
     except Exception as exc:  # noqa: BLE001

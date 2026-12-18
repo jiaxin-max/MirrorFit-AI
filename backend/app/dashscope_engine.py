@@ -1,4 +1,4 @@
-"""阿里云百炼（DashScope）AI 试衣引擎（基于新一代通义千问图像编辑模型 qwen-image-3.0）。
+"""阿里云百炼（DashScope）AI 试衣引擎（支持 qwen-image-3.0 / qwen-image-3.0-pro）。
 
 通过 `/api/v1/services/aigc/multimodal-generation/generation` 传入人物图、服装图与中文试衣指令，
 直接生成高保真试穿图并下载返回 PIL.Image。
@@ -16,6 +16,7 @@ from app.vton_engine import trim_garment_margins
 
 DEFAULT_DASHSCOPE_API_BASE = "https://dashscope.aliyuncs.com"
 DEFAULT_DASHSCOPE_MODEL = "qwen-image-3.0"
+DEFAULT_DASHSCOPE_PRO_MODEL = "qwen-image-3.0-pro"
 
 MASK_TYPE_PROMPTS = {
     "upper": (
@@ -67,7 +68,7 @@ def compute_output_size(size: tuple[int, int], target_long_side: int = 1280) -> 
 
 
 class DashScopeVtonEngine:
-    def __init__(self, timeout: float = 120.0):
+    def __init__(self, timeout: float = 150.0):
         self.timeout = timeout
 
     @property
@@ -80,6 +81,16 @@ class DashScopeVtonEngine:
         # 自动兼容已下线的旧版 aitryon 配置
         if val.startswith("aitryon"):
             return DEFAULT_DASHSCOPE_MODEL
+        return val
+
+    @property
+    def pro_model(self) -> str:
+        val = (
+            get_config_value("DASHSCOPE_PRO_MODEL", DEFAULT_DASHSCOPE_PRO_MODEL)
+            or DEFAULT_DASHSCOPE_PRO_MODEL
+        )
+        if val.startswith("aitryon"):
+            return DEFAULT_DASHSCOPE_PRO_MODEL
         return val
 
     @property
@@ -96,6 +107,7 @@ class DashScopeVtonEngine:
         person: Image.Image,
         cloth: Image.Image,
         mask_type: str = "upper",
+        model: str | None = None,
     ) -> Image.Image:
         if mask_type not in VALID_MASK_TYPES:
             raise ValueError(f"不支持的 mask_type: {mask_type!r}，可选值：{', '.join(VALID_MASK_TYPES)}")
@@ -104,12 +116,13 @@ class DashScopeVtonEngine:
         if not key:
             raise RuntimeError("未配置 DASHSCOPE_API_KEY，请在项目根目录 .env 文件中设置后重试。")
 
+        selected_model = (model or "").strip() or self.model
         person_rgb = person.convert("RGB")
         cloth_trimmed = trim_garment_margins(cloth)
         out_size = compute_output_size(person_rgb.size)
 
         payload = {
-            "model": self.model,
+            "model": selected_model,
             "input": {
                 "messages": [
                     {

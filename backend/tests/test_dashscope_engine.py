@@ -91,6 +91,46 @@ class TestDashScopeEngine(unittest.TestCase):
         self.assertTrue(content[1]["image"].startswith("data:image/jpeg;base64,"))
         self.assertIn("上装", content[2]["text"])
 
+    def test_run_supports_explicit_pro_model_override(self) -> None:
+        engine = DashScopeVtonEngine(timeout=30.0)
+        result_png = _make_png_bytes((720, 1280))
+
+        gen_resp = MagicMock(ok=True, status_code=200)
+        gen_resp.json.return_value = {
+            "output": {
+                "choices": [
+                    {
+                        "message": {
+                            "content": [{"image": "https://example.oss/qwen_pro_result.png"}],
+                        }
+                    }
+                ]
+            }
+        }
+        download_resp = MagicMock(ok=True, status_code=200, content=result_png)
+
+        def fake_cfg(name: str, default: str = "") -> str:
+            return {
+                "DASHSCOPE_API_KEY": "sk-test-dashscope",
+                "DASHSCOPE_MODEL": "qwen-image-3.0",
+                "DASHSCOPE_API_BASE": "https://dashscope.aliyuncs.com",
+            }.get(name, default)
+
+        with (
+            patch("app.dashscope_engine.get_config_value", side_effect=fake_cfg),
+            patch("app.dashscope_engine.requests.post", return_value=gen_resp) as mock_post,
+            patch("app.dashscope_engine.requests.get", return_value=download_resp),
+        ):
+            out = engine.run(
+                Image.new("RGB", (1080, 1920), (50, 60, 70)),
+                Image.new("RGB", (100, 100), (150, 220, 210)),
+                mask_type="upper",
+                model="qwen-image-3.0-pro",
+            )
+
+        self.assertEqual(out.size, (720, 1280))
+        self.assertEqual(mock_post.call_args.kwargs["json"]["model"], "qwen-image-3.0-pro")
+
 
 if __name__ == "__main__":
     unittest.main()

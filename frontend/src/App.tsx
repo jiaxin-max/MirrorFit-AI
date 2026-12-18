@@ -15,7 +15,7 @@ import './App.css'
 
 type Stage = 'live' | 'captured' | 'select' | 'generating' | 'result'
 type CameraState = 'loading' | 'live' | 'error'
-type TryOnEngine = 'dashscope' | 'catvton'
+type TryOnEngine = 'dashscope' | 'dashscope_pro' | 'catvton'
 type CameraRotation = 0 | 90 | 180 | 270
 
 interface CameraDevice {
@@ -25,6 +25,7 @@ interface CameraDevice {
 
 const ROTATION_OPTIONS: CameraRotation[] = [0, 90, 180, 270]
 const ROTATION_STORAGE_KEY = 'mirrorfit.cameraRotation'
+const ENGINE_STORAGE_KEY = 'mirrorfit.tryonEngine'
 
 function loadSavedRotation(): CameraRotation {
   try {
@@ -39,9 +40,34 @@ function loadSavedRotation(): CameraRotation {
   return 0
 }
 
+function loadSavedEngine(): TryOnEngine | null {
+  try {
+    const raw = window.localStorage.getItem(ENGINE_STORAGE_KEY)
+    if (raw === 'dashscope' || raw === 'dashscope_pro' || raw === 'catvton') {
+      return raw
+    }
+  } catch {
+    // 忽略存储读取异常
+  }
+  return null
+}
+
 const ENGINE_OPTIONS: { value: TryOnEngine; label: string; desc: string }[] = [
-  { value: 'dashscope', label: '高清云端试衣', desc: '阿里云百炼 · 色彩与细节还原更佳' },
-  { value: 'catvton', label: '本地离线试衣', desc: '本机 GPU 推理 · 零云端费用' },
+  {
+    value: 'dashscope',
+    label: '高清云端 · 百炼 3.0',
+    desc: 'qwen-image-3.0 · 速度与色彩细节均衡（推荐）',
+  },
+  {
+    value: 'dashscope_pro',
+    label: '超清云端 · 百炼 3.0 Pro',
+    desc: 'qwen-image-3.0-pro · 面料纹理与光影还原更细腻',
+  },
+  {
+    value: 'catvton',
+    label: '本地离线 · CatVTON',
+    desc: '本机 GPU 推理 · 零云端费用',
+  },
 ]
 
 const GENERATING_TIPS = [
@@ -50,7 +76,7 @@ const GENERATING_TIPS = [
   '即将呈现你的专属试穿造型…',
 ]
 
-const TRYON_TIMEOUT_MS = 120_000
+const TRYON_TIMEOUT_MS = 150_000
 const SYNC_POLL_MS = 5000
 const STAFF_SETTINGS_PIN = '1'
 
@@ -198,6 +224,18 @@ function IconArrowRight() {
   )
 }
 
+function IconDocument() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+      <line x1="10" y1="9" x2="8" y2="9" />
+    </svg>
+  )
+}
+
 function IconClose() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -227,6 +265,7 @@ function App() {
   const [countdown, setCountdown] = useState<number | null>(null)
   const [shutterFlash, setShutterFlash] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [agreementOpen, setAgreementOpen] = useState(false)
   const [settingsAuthOpen, setSettingsAuthOpen] = useState(false)
   const [settingsPinInput, setSettingsPinInput] = useState('')
   const [settingsPinError, setSettingsPinError] = useState('')
@@ -237,8 +276,11 @@ function App() {
   const [garments, setGarments] = useState<Garment[]>([])
   const [garmentFilter, setGarmentFilter] = useState<GarmentFilter>('all')
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null)
-  const [selectedEngine, setSelectedEngine] = useState<TryOnEngine>('catvton')
+  const [selectedEngine, setSelectedEngine] = useState<TryOnEngine>(
+    () => loadSavedEngine() ?? 'catvton',
+  )
   const [dashscopeAvailable, setDashscopeAvailable] = useState(false)
+  const [dashscopeProAvailable, setDashscopeProAvailable] = useState(false)
   const [resultImage, setResultImage] = useState<string | null>(null)
   const [compareOriginal, setCompareOriginal] = useState(false)
   const [tryOnError, setTryOnError] = useState('')
@@ -270,19 +312,44 @@ function App() {
       default_engine?: TryOnEngine
       engines?: {
         dashscope?: { available?: boolean }
+        dashscope_pro?: { available?: boolean }
       }
     }) => {
       const dsReady = Boolean(data.engines?.dashscope?.available)
+      const dsProReady = Boolean(
+        data.engines?.dashscope_pro?.available ?? data.engines?.dashscope?.available,
+      )
       setDashscopeAvailable(dsReady)
+      setDashscopeProAvailable(dsProReady)
       if (!engineInitializedRef.current) {
         engineInitializedRef.current = true
-        if (data.default_engine === 'dashscope' && dsReady) {
+        const saved = loadSavedEngine()
+        if (saved === 'dashscope_pro' && dsProReady) {
+          setSelectedEngine('dashscope_pro')
+        } else if (saved === 'dashscope' && dsReady) {
           setSelectedEngine('dashscope')
+        } else if (saved === 'catvton') {
+          setSelectedEngine('catvton')
+        } else if (data.default_engine === 'dashscope_pro' && dsProReady) {
+          setSelectedEngine('dashscope_pro')
+        } else if (data.default_engine === 'dashscope' && dsReady) {
+          setSelectedEngine('dashscope')
+        } else {
+          setSelectedEngine('catvton')
         }
       }
     },
     [],
   )
+
+  const handleEngineChange = (next: TryOnEngine) => {
+    setSelectedEngine(next)
+    try {
+      window.localStorage.setItem(ENGINE_STORAGE_KEY, next)
+    } catch {
+      // 忽略存储写入异常
+    }
+  }
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -292,6 +359,7 @@ function App() {
         default_engine?: TryOnEngine
         engines?: {
           dashscope?: { available?: boolean }
+          dashscope_pro?: { available?: boolean }
         }
       }
       applyHealth(data)
@@ -310,7 +378,10 @@ function App() {
           applyHealth(
             data as {
               default_engine?: TryOnEngine
-              engines?: { dashscope?: { available?: boolean } }
+              engines?: {
+                dashscope?: { available?: boolean }
+                dashscope_pro?: { available?: boolean }
+              }
             },
           )
         }
@@ -560,12 +631,14 @@ function App() {
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
         if (e.key === 'Escape') {
+          setAgreementOpen(false)
           setSettingsAuthOpen(false)
           setSettingsOpen(false)
         }
         return
       }
       if (e.key === 'Escape') {
+        setAgreementOpen(false)
         setSettingsAuthOpen(false)
         setSettingsOpen(false)
       } else if (
@@ -573,6 +646,7 @@ function App() {
         stage === 'live' &&
         cameraState === 'live' &&
         countdown === null &&
+        !agreementOpen &&
         !settingsAuthOpen &&
         !settingsOpen
       ) {
@@ -582,7 +656,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [stage, cameraState, countdown, settingsAuthOpen, settingsOpen, captureFrame])
+  }, [stage, cameraState, countdown, agreementOpen, settingsAuthOpen, settingsOpen, captureFrame])
 
   const handleOpenSettingsAuth = () => {
     setSettingsPinInput('')
@@ -793,15 +867,26 @@ function App() {
           </li>
         </ol>
 
-        <button
-          type="button"
-          className="icon-btn settings-trigger"
-          onClick={handleOpenSettingsAuth}
-          title="门店设置"
-          aria-label="打开门店设置"
-        >
-          <IconSettings />
-        </button>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className="agreement-trigger"
+            onClick={() => setAgreementOpen(true)}
+            title="查看用户协议与隐私告知"
+          >
+            <IconDocument />
+            <span>用户协议</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn settings-trigger"
+            onClick={handleOpenSettingsAuth}
+            title="门店设置"
+            aria-label="打开门店设置"
+          >
+            <IconSettings />
+          </button>
+        </div>
       </header>
 
       <main className="stage" ref={stageRef}>
@@ -1201,6 +1286,102 @@ function App() {
         )}
       </footer>
 
+      {/* —— 用户协议与隐私告知弹窗 —— */}
+      {agreementOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="用户协议与隐私告知"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAgreementOpen(false)
+          }}
+        >
+          <div className="modal-card agreement-modal">
+            <div className="modal-head">
+              <div>
+                <h3 className="modal-title">用户协议与隐私告知</h3>
+                <p className="modal-subtitle">MirrorFit AI 智能试衣镜服务说明</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setAgreementOpen(false)}
+                aria-label="关闭用户协议"
+              >
+                <IconClose />
+              </button>
+            </div>
+
+            <div className="agreement-body">
+              <section className="agreement-section">
+                <h4>一、服务说明</h4>
+                <p>
+                  MirrorFit AI 智能试衣镜为线下门店提供的虚拟试衣互动体验服务。您可通过本设备拍摄当前形象，
+                  并挑选门店展示服装进行 AI 换装合成，直观预览穿搭参考效果。
+                </p>
+              </section>
+
+              <section className="agreement-section">
+                <h4>二、AI 生成效果提示</h4>
+                <p>
+                  试穿效果由人工智能模型自动生成，受现场光线、站姿、拍摄角度及服装材质版型等因素影响，
+                  AI 生成效果仅供参考，实际穿着效果、颜色、尺码与面料质感均以门店实物为准。
+                  请理性甄别 AI 生成内容，切勿用于误导他人的不当用途。
+                </p>
+              </section>
+
+              <section className="agreement-section">
+                <h4>三、肖像与隐私保护</h4>
+                <p>
+                  1. 摄像头采集的画面仅用于本次镜面实时预览与虚拟试衣生成，不会建立人脸识别库，
+                  不会对外公开展示，亦不会用于广告推送或任何与本次试穿无关的商业用途。
+                </p>
+                <p>
+                  2. 您拍摄的原图与试穿效果图仅在当次会话中临时保留，点击「重新拍照」或刷新页面后即自动清除。
+                </p>
+                <p>
+                  3. 若门店当前启用云端 AI 试衣引擎，图像仅通过加密通道传输至合规推理服务完成单次换装合成，不作其他留存用途。
+                </p>
+              </section>
+
+              <section className="agreement-section">
+                <h4>四、商品与促销信息说明</h4>
+                <p>
+                  页面展示的商品款式、推荐标签（如新品、热销、店长推荐等）、活动价格及优惠周期由所在门店维护并实时同步。
+                  如与门店现场标价或实际库存存在差异，请以门店现场确认为准。
+                </p>
+              </section>
+
+              <section className="agreement-section">
+                <h4>五、使用规范与未成年人提示</h4>
+                <p>
+                  请爱护门店智能设备，勿遮挡镜头、大力拍打屏幕或擅自更改设备配置。未成年人建议在监护人陪同下体验本服务。
+                </p>
+              </section>
+
+              <section className="agreement-section">
+                <h4>六、协议生效</h4>
+                <p>
+                  当您开始拍照并使用本智能试衣镜服务时，即视为您已充分阅读、理解并同意本协议及隐私告知的全部内容；
+                  如您不同意其中任何条款，请停止使用本设备。
+                </p>
+              </section>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm full-width"
+                onClick={() => setAgreementOpen(false)}
+              >
+                我已阅读并知晓
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* —— 门店设置密码验证弹窗（内置屏幕数字小键盘，无需物理键盘） —— */}
       {settingsAuthOpen && (
         <div
@@ -1346,13 +1527,15 @@ function App() {
               <div className="engine-list">
                 {ENGINE_OPTIONS.map((opt) => {
                   const isActive = selectedEngine === opt.value
-                  const unconfigured = opt.value === 'dashscope' && !dashscopeAvailable
+                  const unconfigured =
+                    (opt.value === 'dashscope' && !dashscopeAvailable) ||
+                    (opt.value === 'dashscope_pro' && !dashscopeProAvailable)
                   return (
                     <button
                       type="button"
                       key={opt.value}
                       className={`engine-option${isActive ? ' active' : ''}`}
-                      onClick={() => setSelectedEngine(opt.value)}
+                      onClick={() => handleEngineChange(opt.value)}
                     >
                       <div className="engine-option-top">
                         <strong>{opt.label}</strong>
